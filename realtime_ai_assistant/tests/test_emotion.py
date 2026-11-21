@@ -23,6 +23,7 @@ EXAMPLES = [
     ("Ugh, come on, stop that.", "annoyed"),
     ("Ugh, seriously?! You're testing my patience!", "annoyed"),          # a real line from the logs
     ("Aww, thank you, that's so sweet!", "blushing"),
+    ("Aww, thanks!", "blushing"),
     ("You’re the best, I’m flattered.", "blushing"),       # curly apostrophes from the model
 ]
 
@@ -39,6 +40,22 @@ STAY_NORMAL = [
     "Hey there! So you want to go exploring huh?",                 # a friendly "huh"
     "Because you're always spotting things I miss, like that emerald!",
     "Let's go mine some diamonds!",
+    # everyday game talk the code review found showing a wrong face:
+    "Come on, let's go mining!",
+    "Want to go again?",
+    "Like I told you, iron is below.",
+    "How did the build go?",
+    "There's no way through here",
+    "So what? Let's keep going.",
+    "Did you just find diamonds?",
+    "Are you lost?",
+    "You lost some health, eat something.",
+    "Oh no worries, take your time.",
+    "Oh no problem at all.",
+    "Rude! A zombie just hit you.",
+    "Thanks for asking!",
+    "Have you lost your way?",
+    "Oh no, no problem at all!",
     "",
 ]
 

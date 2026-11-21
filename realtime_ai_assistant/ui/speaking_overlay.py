@@ -215,6 +215,8 @@ def toggle_move_mode() -> bool:
 
 def reset_place():
     """Back to her starting corner and size. Call on the Tk thread."""
+    if _instance is not None:
+        _instance._drag = None                          # a drag going on now must not undo the reset when let go
     _unsaved.clear()
     try:
         from core import settings
@@ -306,6 +308,11 @@ class SpeakingOverlay:
             scale = user32.GetDpiForSystem() / 96      # 1.0 while Windows still scales us itself
         except AttributeError:                          # Windows older than 10 (1607)
             scale = 1.0
+        if self._drag is not None and scale != self._scale:
+            # Windows switched pixel sizes in the middle of a drag (the first screenshot does that): the drag's
+            # numbers are in the old pixels, so drop it instead of saving a wrong spot. She goes back to her
+            # saved spot; the player can simply drag again.
+            self._drag = None
         self._scale = scale
         if self._drag is not None:                      # being dragged: the mouse decides where she is
             user32.SetWindowPos(self.hwnd, _HWND_TOPMOST, 0, 0, 0, 0, _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE)
@@ -329,6 +336,8 @@ class SpeakingOverlay:
         mouse goes straight through her to the game again."""
         if not self.active or on == self.moving:
             return self.moving
+        if not on and self._drag is not None:
+            self._on_release(None)                      # finished in the middle of a drag: keep where she was put
         style = self._user32.GetWindowLongW(self.hwnd, _GWL_EXSTYLE)
         style = style & ~_WS_EX_TRANSPARENT if on else style | _WS_EX_TRANSPARENT
         self._user32.SetWindowLongW(self.hwnd, _GWL_EXSTYLE, style)

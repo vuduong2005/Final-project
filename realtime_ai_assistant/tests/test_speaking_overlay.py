@@ -375,6 +375,32 @@ def test_move_mode_takes_the_mouse_and_gives_it_back():
         overlay._on_wheel(Wheel())                                               # scroll up: one block bigger
         assert overlay._placed[2] == before + sprite.CELLS
         assert saved["OVERLAY_SIZE"] > 128
+
+        # right-click (or the button) in the middle of a drag keeps where she was dragged to
+        overlay._drag = overlay._cursor() + (500, 400)          # pressed while she stood at (500, 400)
+        overlay.set_move_mode(False)
+        assert overlay._drag is None and not overlay.moving
+        assert (saved["OVERLAY_X"], saved["OVERLAY_Y"]) == (round(500 / scale), round(400 / scale))
+
+        # Windows switching pixel sizes in the middle of a drag drops the drag instead of saving a wrong spot
+        overlay.set_move_mode(True)
+        saved.clear()
+        overlay._drag = overlay._cursor() + (500, 400)
+        overlay._scale += 0.5                                    # as if the scale was different when she was grabbed
+        overlay._place()
+        assert overlay._drag is None and saved == {}
+
+        # "Reset position" in the middle of a drag: letting go afterwards does not undo the reset
+        from core import settings
+        real_reset, settings.reset = settings.reset, lambda key: None   # never touch the real settings file
+        try:
+            overlay._drag = overlay._cursor() + (500, 400)
+            so.reset_place()
+            assert overlay._drag is None
+            overlay._on_release(None)
+            assert saved == {}
+        finally:
+            settings.reset = real_reset
         overlay.set_move_mode(False)
         root.update()
     finally:
