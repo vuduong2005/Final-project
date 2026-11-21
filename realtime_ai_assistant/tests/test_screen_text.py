@@ -84,6 +84,15 @@ def test_gui_scale_is_capped_to_what_fits_the_window():
     assert st.region_box("subtitles", 1280, 720, gui_scale=2) != st.region_box("subtitles", 1280, 720)
 
 
+def test_item_name_box_sits_where_the_real_text_was_measured():
+    # Measured on one real capture: the item name text sits 60 to 51 GUI units above the bottom
+    # edge of the picture, centred. At 1280x720 (scale 3) that is 180 to 153 px up.
+    l, t, r, b = st.region_box("item_name", 1280, 720)
+    assert t <= 720 - 60 * 3 and b >= 720 - 51 * 3, (t, b)
+    assert t > 720 - 70 * 3 and b < 720 - 45 * 3, (t, b)           # and not much bigger than that
+    assert l < 640 < r and abs((l + r) / 2 - 640) < 2              # centred
+
+
 def test_boxes_grow_with_gui_scale():
     a = st.region_box("chat", 2560, 1600, gui_scale=2)
     b = st.region_box("chat", 2560, 1600, gui_scale=4)

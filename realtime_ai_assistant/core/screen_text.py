@@ -71,7 +71,8 @@ REGIONS: Dict[str, Tuple[str, int, int, int, int]] = {
     "chat":         ("bl",   0, -130, 320, 100),   # chat, death and advancement lines
     "death_screen": ("tc", -160,  20, 320,  80),   # "You died!" screen, centre top
     "toast":        ("tr", -160,   0, 160,  36),   # advancement toast, top right
-    "item_name":    ("bc", -100, -75, 200,  18),   # held item name above the hotbar
+    "item_name":    ("bc", -100, -63, 200,  15),   # held item name above the hotbar (checked on
+                                                   # one real capture: text is 60 to 51 units up)
     "subtitles":    ("br", -200, -130, 200, 100),  # subtitles, bottom right
 }
 
