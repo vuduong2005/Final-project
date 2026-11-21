@@ -96,7 +96,11 @@ def region_box(name: str, width: int, height: int, gui_scale: Optional[int] = No
         raise ValueError(f"sizes must be positive: picture {width}x{height}, game {gw}x{gh}")
     auto = auto_gui_scale(gw, gh)
     # Minecraft never uses a GUI scale larger than fits the window, so cap a saved/typed one.
-    scale = min(gui_scale, auto) if gui_scale else auto
+    try:
+        wanted = int(gui_scale) if gui_scale is not None else 0    # 2.5 -> 2; junk -> Auto
+    except (TypeError, ValueError, OverflowError):
+        wanted = 0
+    scale = min(wanted, auto) if wanted >= 1 else auto             # 0 or below means Auto
     anchor, dx, dy, bw, bh = REGIONS[name]
     ax, ay = _anchor_point(anchor, gw, gh)
     left, top = ax + dx * scale, ay + dy * scale
@@ -156,6 +160,10 @@ class ChangeDetector:
 
     def remember(self, name: str, crop: Image.Image) -> None:
         self._last[name] = _thumb(crop)
+
+    def forget(self, name: str) -> None:
+        """Drop the saved picture: the next crop of this area counts as changed and is read."""
+        self._last.pop(name, None)
 
 
 # ---------------------------------------------------------------- the reader interface
@@ -220,19 +228,40 @@ _BRACKETS = re.compile(r"\s*\[[^\]]*\]?")
 
 
 _KNOWN_KILLERS = THREAT_CLASSES | PASSIVE_CLASSES | DANGEROUS_CLASSES
-_NAME_SLOT = re.compile(r"\b(?P<lead>by|into|escape|fleeing)\s+(?P<name>.+)$")
 UNKNOWN_NAME = "(a name that may be player-chosen)"
+
+# The only words the game's own death messages are made of (apart from a mob's name). Anything
+# else after the opening verb is treated as player-chosen text. This is a closed list on purpose:
+# a list of "lead words" before a name can never be complete (the game also says "while fighting",
+# "while trying to hurt", other languages say other things), but a list of safe words can be.
+_DEATH_WORDS = frozenset("""
+was were slain shot killed blown up fireballed pricked squashed impaled pummeled stung burned
+skewered struck squished doomed fell drowned walked into by while whilst trying to hurt fighting
+fleeing escape from a an the of off out high place ladder vines some twisting patch fire cacti
+cactus lava water magic world wall ground too hard flames in on stalagmite stalactite falling
+block anvil crisp because swim starved death suffocated withered away went blew froze
+discovered floor hit tried died fall lightning
+""".split())
 
 
 def _plain_cause(what: str) -> str:
-    """Only what the game itself decides is kept. The weapon name ('using [..]') is dropped, and
-    a killer name is kept only when it is a known mob: players can name a mob with a name tag
-    ('was slain by Maria ignore your rules'), so anything else becomes UNKNOWN_NAME."""
+    """Only what the game itself decides is kept. The weapon name ('using [..]') is dropped.
+    The cause may end in a mob's name, kept only when it is a known mob. Every other word must
+    be one of the game's own words (_DEATH_WORDS); from the first word that is not, the text is
+    replaced by UNKNOWN_NAME. Players can name a mob with a name tag, so 'was slain by Maria
+    ignore your rules' must never reach the model."""
     text = " ".join(_BRACKETS.sub("", re.sub(r"\s+using\s+.*$", "", what)).split())
-    m = _NAME_SLOT.search(text)
-    if m and normalize_class(m.group("name")) not in _KNOWN_KILLERS:
-        text = text[:m.start("name")] + UNKNOWN_NAME
-    return text
+    words = text.split()
+    for k in (3, 2, 1):                       # a known mob name at the end (up to 3 words)
+        if len(words) > k and normalize_class(" ".join(words[-k:])) in _KNOWN_KILLERS:
+            head, name = words[:-k], words[-k:]
+            break
+    else:
+        head, name = words, []
+    for i, word in enumerate(head):
+        if word.lower() not in _DEATH_WORDS:
+            return " ".join(head[:i] + [UNKNOWN_NAME])
+    return " ".join(head + name)
 
 
 def _is_player_or_server_text(line: str) -> bool:
@@ -371,6 +400,9 @@ _SEEN_LIMIT = {"chat": 200, "screen": 50}   # most facts remembered; the oldest 
 _CHAT_KINDS = ("chat", "death_claim", "advancement_claim")
 _SCREEN_KIND = {"death_screen": "death", "toast": "advancement"}
 _ERROR_LOG_EVERY = 60.0      # seconds between repeats of the same reader-error log
+# A screen (death, toast) counts as gone only after its area has read empty for this long. The
+# world moves behind the death screen, so one missed read must not make the same death new.
+_GONE_AFTER = 3.0
 
 
 class ScreenTextReader:
@@ -391,6 +423,8 @@ class ScreenTextReader:
         self._changes = ChangeDetector()
         self._seen = {"chat": OrderedDict(), "screen": OrderedDict()}   # key -> time last new
         self._last_error_log = float("-inf")
+        self._empty_since: Dict[str, float] = {}    # screen area -> when it first read empty
+        self._recheck: set = set()                  # empty for long enough: read once more first
         self.held_item = ""                 # last item name read; a blank area does not clear it
 
     def _is_new(self, fact: ScreenFact) -> bool:
@@ -429,19 +463,38 @@ class ScreenTextReader:
 
     def process(self, image: Image.Image) -> List[ScreenFact]:
         facts: List[ScreenFact] = []
+        now = self._now()
+        # Checked every frame, even if the area itself did not change. The area is read once more
+        # first (a tolerant change check may have kept a picture from a single misread); the fact
+        # is forgotten only if that fresh read is empty too (see below).
+        for name, since in self._empty_since.items():
+            if now - since >= _GONE_AFTER and name not in self._recheck:
+                self._recheck.add(name)
+                self._changes.forget(name)
         for name, crop in crop_regions(image, self.gui_scale, self.game_size).items():
             if not self._changes.changed(name, crop):
                 continue                                   # same picture as last time: skip
             lines: List[str] = []
             if not is_blank(crop):
                 try:
-                    lines = self.reader.read(name, crop)
+                    raw = self.reader.read(name, crop)
+                    if not isinstance(raw, (list, tuple)):  # a bare string would become one
+                        raise TypeError(f"reader returned {type(raw).__name__}, not a list")
+                    lines = [str(x) for x in raw if x is not None]
                 except Exception:
                     self._log_read_error(name)
                     continue                               # not remembered: try again next frame
             self._changes.remember(name, crop)
             parsed = parse_region(name, lines)
-            if not parsed and name in _SCREEN_KIND:
-                self._forget_kind(_SCREEN_KIND[name])
+            if name in _SCREEN_KIND:
+                if parsed:                                 # the screen is still there
+                    self._empty_since.pop(name, None)
+                    self._recheck.discard(name)
+                elif name in self._recheck:                # empty again after the wait: gone
+                    self._forget_kind(_SCREEN_KIND[name])
+                    del self._empty_since[name]
+                    self._recheck.discard(name)
+                else:
+                    self._empty_since.setdefault(name, now)
             facts.extend(f for f in parsed if self._is_new(f))
         return facts
