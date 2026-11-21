@@ -41,7 +41,8 @@ def envelope_from_wav(path: str, step: float = FRAME_SECONDS) -> List[float]:
 
 def begin(envelope: Optional[List[float]] = None, step: float = FRAME_SECONDS, now: Optional[float] = None,
           mood: str = "talk"):
-    """A line starts playing now. `mood` is "talk" for ordinary lines, "alarm" for danger warnings."""
+    """A line starts playing now. `mood` is "talk" for ordinary lines, "alarm" for danger warnings,
+    or one of the faces in ui/maria_sprite.FACES ("sad", "stunned", ...) picked by core/emotion.py."""
     global _current
     _current = (time.monotonic() if now is None else now, envelope or [], step, mood)
 

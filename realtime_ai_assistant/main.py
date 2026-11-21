@@ -10,6 +10,7 @@ from pynput.keyboard import GlobalHotKeys
 from core.screenshot import capture_screenshot, game_is_in_front
 from core.ai_handler import AIHandler
 from core.tts import speak_in_thread
+from core.emotion import mood_for
 import core.tts
 from core import voice_input
 from core import settings
@@ -86,7 +87,7 @@ def chat_processor_thread(input_queue: queue.Queue, msg_queue: queue.Queue, cont
                     logger.info(f"🤖 Maria responds: '{response}'")
                     
                     msg_queue.put(("AI", response))
-                    speak_in_thread(response)
+                    speak_in_thread(response, mood=mood_for(response))
                     
                     timestamp_str = datetime.datetime.now().strftime("%H:%M:%S")
                     _log_chat_to_report(
@@ -256,9 +257,10 @@ def vision_loop(msg_queue: queue.Queue, context: dict, status_window: StatusWind
                     
                     context['recent_game_state'] = result.get("game_state", "")
                     
-                    # A danger warning gets the alarmed face on screen, everything else the happy one
+                    # A danger warning always gets the alarmed face; any other line gets the face its
+                    # words fit (sad, stunned, ...), or the ordinary happy talking face
                     danger = result.get("kind") == "threat"
-                    speak_in_thread(response, mood="alarm" if danger else "talk",
+                    speak_in_thread(response, mood="alarm" if danger else mood_for(response),
                                     urgent=danger, captured_at=result.get("captured_at"))
                     msg_queue.put(("AI", response))
                     
@@ -288,7 +290,7 @@ def vision_loop(msg_queue: queue.Queue, context: dict, status_window: StatusWind
                     proactive = ai_handler.check_proactive_comment()
                     if proactive:
                         logger.info(f"💭 Proactive comment: '{proactive}'")
-                        speak_in_thread(proactive)
+                        speak_in_thread(proactive, mood=mood_for(proactive))
                         msg_queue.put(("AI", proactive))
             
             except Exception as e:

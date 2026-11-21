@@ -11,7 +11,7 @@ from collections import deque
 from utils.logger import get_logger
 import config as config_module
 from core import settings, voice_input
-from ui import win_focus
+from ui import speaking_overlay, win_focus
 
 logger = get_logger()
 
@@ -303,6 +303,8 @@ class StatusWindow:
         )
         self.live_status.pack(side=tk.LEFT, padx=6)
 
+        self._create_avatar_section()
+
         # How the player talks to her
         tk.Label(
             self.window, text="TALK TO MARIA", font=("Consolas", 9, "bold"), fg="#00FFAA", bg="#0a0a0a"
@@ -345,6 +347,38 @@ class StatusWindow:
                              "chat records too: pick F8 then). Sound stays on this PC (first use downloads a ~150 MB model once).",
             font=("Consolas", 8), fg="#888888", bg="#151515", anchor="w", justify=tk.LEFT, wraplength=420
         ).pack(fill=tk.X, padx=10, pady=(0, 6))
+
+    def _create_avatar_section(self):
+        """Move Maria: drag her portrait anywhere and scroll over it to resize; Reset puts her back."""
+        tk.Label(
+            self.window, text="MARIA ON SCREEN", font=("Consolas", 9, "bold"), fg="#00FFAA", bg="#0a0a0a"
+        ).pack(anchor="w", padx=10, pady=(4, 0))
+        frame = tk.Frame(self.window, bg="#151515", bd=1, relief=tk.FLAT)
+        frame.pack(fill=tk.X, padx=10, pady=(4, 8))
+        row = tk.Frame(frame, bg="#151515")
+        row.pack(fill=tk.X, padx=10, pady=(6, 0))
+        self.move_button = tk.Button(
+            row, text="Move Maria", font=("Consolas", 9, "bold"), bg="#00332A", fg="#00FFAA",
+            activebackground="#004D3D", activeforeground="#00FFAA", relief=tk.FLAT, bd=0, padx=8,
+            command=lambda: speaking_overlay.toggle_move_mode())
+        self.move_button.pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(
+            row, text="Reset position", font=("Consolas", 9, "bold"), bg="#00332A", fg="#00FFAA",
+            activebackground="#004D3D", activeforeground="#00FFAA", relief=tk.FLAT, bd=0, padx=8,
+            command=speaking_overlay.reset_place
+        ).pack(side=tk.LEFT)
+        speaking_overlay.on_move_mode_change(self._on_move_mode_change)
+        tk.Label(
+            frame, text="Press Move Maria, then drag her anywhere and scroll over her to make her bigger or smaller. "
+                        "Right-click her (or press the button again) when done. Her place is remembered.",
+            font=("Consolas", 8), fg="#888888", bg="#151515", anchor="w", justify=tk.LEFT, wraplength=420
+        ).pack(fill=tk.X, padx=10, pady=(4, 6))
+
+    def _on_move_mode_change(self, moving: bool):
+        try:
+            self.move_button.config(text="Done moving" if moving else "Move Maria")
+        except tk.TclError:
+            pass                                                  # the window is closing
 
     def _add_live_slider(self, parent, key: str, label: str, fmt,
                          resolution: float = 0.05, label_width: int = 7):

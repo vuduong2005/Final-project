@@ -117,7 +117,7 @@ def eye_white(image):
 
 
 def test_every_frame_is_drawn_and_is_the_right_shape():
-    assert len(FRAMES) == 2 + sprite.TALK_STEPS + sprite.ALARM_STEPS
+    assert len(FRAMES) == 2 + sprite.TALK_STEPS + sprite.ALARM_STEPS + len(sprite.FACES) * sprite.FACE_STEPS
     for key, image in FRAMES.items():
         assert image.size == (sprite.CELLS, sprite.CELLS) and image.mode == "RGBA", key
         assert image.getpixel((0, 0))[3] == 0, key                         # empty corner above her head
@@ -152,13 +152,86 @@ def test_picking_a_frame():
                for l in (0.0, 0.33, 0.5, 0.99) for b in (False, True))
 
 
-def test_glow_is_warm_for_talking_and_red_for_danger():
+def test_each_mood_face_is_its_own_picture():
+    pictures = [FRAMES[(face, i)].tobytes() for face in sprite.FACES for i in range(sprite.FACE_STEPS)]
+    others = [FRAMES[key].tobytes() for key in sprite._base_order()]
+    assert len(set(pictures)) == len(pictures)                                      # every face and step differs
+    assert not set(pictures) & set(others)                                          # none repeats an old frame
+
+
+def test_a_face_mouth_opens_with_loudness():
+    """Each face changes only around her mouth from step to step, and moves through all its steps."""
+    for face in sprite.FACES:
+        assert sprite.frame_key(face, 0.0, frames=FRAMES) == (face, 0)
+        assert sprite.frame_key(face, 0.5, frames=FRAMES) == (face, 1)
+        assert sprite.frame_key(face, 1.0) == (face, sprite.FACE_STEPS - 1)
+        closed = FRAMES[(face, 0)]
+        for i in range(1, sprite.FACE_STEPS):
+            changed = [(x, y) for y in range(sprite.CELLS) for x in range(sprite.CELLS)
+                       if closed.getpixel((x, y)) != FRAMES[(face, i)].getpixel((x, y))]
+            assert changed, (face, i)
+            assert all(26 <= x <= 37 and 34 <= y <= 41 for x, y in changed), (face, i)   # only the mouth area
+
+
+def test_the_old_eleven_frames_are_unchanged():
+    from PIL import Image
+    sheet = Image.open(sprite.SHEET_PATH).convert("RGBA")
+    assert sheet.size == (sprite.CELLS * len(sprite._frame_order()), sprite.CELLS)
+    for i, key in enumerate(sprite._base_order()):
+        assert sheet.crop((i * sprite.CELLS, 0, (i + 1) * sprite.CELLS, sprite.CELLS)).tobytes() \
+            == FRAMES[key].tobytes(), key
+
+
+def test_a_missing_face_falls_back_to_talking():
+    old = {key: image for key, image in FRAMES.items() if key[0] not in sprite.FACES}   # an 11-frame sheet
+    for face in sprite.FACES:
+        assert sprite.frame_key(face, 1.0, frames=old) == ("talk", sprite.TALK_STEPS - 1)
+        assert sprite.frame_key(face, 0.0, frames=old) == ("talk", 0)
+    assert sprite.frame_key("something-new", 0.5, frames=old) == ("idle", False)     # unknown mood: never crashes
+
+
+def test_an_old_eleven_frame_sheet_still_loads():
+    from PIL import Image
+    folder = tempfile.mkdtemp()
+    old_sheet = os.path.join(folder, "old_sheet.png")
+    Image.open(sprite.SHEET_PATH).crop((0, 0, sprite.CELLS * 11, sprite.CELLS)).save(old_sheet)
+    real = sprite.SHEET_PATH
+    sprite.SHEET_PATH = old_sheet
+    try:
+        frames = sprite.build_frames()
+    finally:
+        sprite.SHEET_PATH = real
+    assert set(frames) == set(sprite._base_order())
+    assert frames[("idle", False)].tobytes() == FRAMES[("idle", False)].tobytes()   # his art, not the code drawing
+
+
+def test_glow_is_green_for_talking_and_red_for_danger():
     frame = FRAMES[("talk", 2)]
     assert count(frame, sprite.GLOW) == 0 and count(frame, sprite.GLOW_ALARM) == 0
     talk = sprite.with_glow(frame, "talk", 0.5)
     alarm = sprite.with_glow(FRAMES[("alarm", 1)], "alarm", 0.5)
     assert count(talk, sprite.GLOW) > 50 and count(talk, sprite.GLOW_ALARM) == 0
     assert count(alarm, sprite.GLOW_ALARM) > count(talk, sprite.GLOW)                # the danger ring is thicker
+
+
+def test_each_face_glows_in_its_own_colour():
+    body = FRAMES[("idle", False)]
+    assert len(set(sprite.GLOW_COLOURS.values())) == len(sprite.GLOW_COLOURS)       # no two moods share a colour
+    for face in sprite.FACES:
+        glowing = sprite.with_glow(FRAMES[(face, 1)], face, 0.5, outline_of=body)
+        assert count(glowing, sprite.GLOW_COLOURS[face]) > 50, face
+        assert count(glowing, sprite.GLOW) == 0, face
+
+
+def test_the_glow_rings_her_body_not_the_marks_around_her():
+    """The excited face has sparkles in the empty space left of her head: with her idle frame as the
+    outline, none of them gets a ring of its own."""
+    body, excited = FRAMES[("idle", False)], FRAMES[("excited", 1)]
+    colour = sprite.GLOW_COLOURS["excited"]
+    left = (0, 0, 10, 40)                                                          # sparkles, no Maria
+    assert count(excited.crop(left), (255, 224, 70)) > 0                            # the sparkles are there
+    assert count(sprite.with_glow(excited, "excited", 0.5).crop(left), colour) > 0  # old way: they glowed
+    assert count(sprite.with_glow(excited, "excited", 0.5, outline_of=body).crop(left), colour) == 0
 
 
 def test_window_picture_is_enlarged_in_whole_blocks():
@@ -217,6 +290,98 @@ def test_windows_show_and_hide_without_taking_focus():
         entry = tk.Entry(root)
         win_focus.typing_field(entry)                                      # must not raise
     finally:
+        root.destroy()
+
+
+# ---------------------------------------------------------------- moving and resizing her
+
+def test_she_starts_in_her_corner_and_goes_where_she_was_put():
+    from ui.speaking_overlay import placement
+    screen, desktop = (1920, 1080), (0, 0, 1920, 1080)
+    assert placement(-1, -1, 128, 1.0, screen, desktop) == (1920 - 128 - 24, 1080 - 128 - 24, 2, 128)
+    assert placement(100, 200, 128, 1.0, screen, desktop) == (100, 200, 2, 128)
+    # at 150% Windows scaling the saved spot and size grow with the screen (3 pixels per block)
+    assert placement(100, 200, 128, 1.5, (2880, 1620), (0, 0, 2880, 1620)) == (150, 300, 3, 192)
+    # a spot on a screen that is gone (or far off) puts her back in her corner
+    assert placement(5000, 5000, 128, 1.0, screen, desktop)[:2] == (1920 - 128 - 24, 1080 - 128 - 24)
+    # a second screen to the left of the main one has negative positions, and that is fine
+    assert placement(-1000, 100, 128, 1.0, screen, (-1920, 0, 3840, 1080))[:2] == (-1000, 100)
+
+
+def test_scrolling_makes_her_bigger_or_smaller_around_her_middle():
+    from ui.speaking_overlay import placement, resized
+    assert resized(100, 100, 128, 1, 1.0) == (68, 68, 192)                       # one block bigger, same middle
+    assert resized(100, 100, 192, -1, 1.0) == (132, 132, 128)
+    assert resized(100, 100, 64, -1, 1.0)[2] == 64                               # never smaller than 64
+    assert resized(0, 0, 640, 1, 1.0)[2] == 640                                  # never bigger than 640
+    # at 150% the saved numbers come back as the same place and size
+    x, y, size = resized(150, 300, 192, 1, 1.5)
+    assert placement(x, y, size, 1.5, (2880, 1620), (0, 0, 2880, 1620))[2:] == (4, 256)
+
+
+def test_move_mode_draws_a_frame_you_can_grab():
+    from PIL import Image
+    from ui.speaking_overlay import with_move_frame
+    framed = with_move_frame(Image.new("RGBA", (128, 128), (0, 0, 0, 0)))
+    assert framed.getpixel((64, 64))[3] > 0                                      # empty space can be clicked too
+    assert framed.getpixel((0, 0))[3] == 255 and framed.getpixel((127, 64))[3] == 255     # the dashed border
+    border = {framed.getpixel((i, 0))[:3] for i in range(128)}
+    assert border == {(255, 255, 255), (0, 0, 0)}                               # white and black dashes
+
+
+def test_the_place_settings_exist_with_safe_limits():
+    import config
+    from core import settings
+    assert (config.ADMIN_DEFAULTS["OVERLAY_X"], config.ADMIN_DEFAULTS["OVERLAY_Y"]) == (-1, -1)
+    assert config.ADMIN_DEFAULTS["OVERLAY_SIZE"] == 128
+    assert settings._coerce("OVERLAY_SIZE", 5000) == 640 and settings._coerce("OVERLAY_SIZE", 1) == 64
+    assert settings._coerce("OVERLAY_X", -300) == -300                          # a screen on the left
+
+
+def test_move_mode_takes_the_mouse_and_gives_it_back():
+    import time
+    import tkinter as tk
+    if sys.platform != "win32":
+        return
+    from ui import speaking_overlay as so
+    saved = {}
+    real_setting, real_save = so._setting, so._save_settings
+    so._setting = lambda key, default: saved.get(key, default)                 # never touch the real settings file
+    so._save_settings = lambda **values: saved.update(values)
+    root = tk.Tk()
+    root.withdraw()
+    overlay = so.SpeakingOverlay(root, hide_from_capture=False)
+    seen = []
+    so.on_move_mode_change(seen.append)
+    try:
+        assert overlay.active and not so.move_mode_on()
+        style = lambda: overlay._user32.GetWindowLongW(overlay.hwnd, so._GWL_EXSTYLE)
+        assert style() & so._WS_EX_TRANSPARENT                                  # click-through while playing
+        assert so.toggle_move_mode() is True and so.move_mode_on()
+        assert not style() & so._WS_EX_TRANSPARENT                              # now the mouse reaches her
+        assert so.toggle_move_mode() is False
+        assert style() & so._WS_EX_TRANSPARENT                                  # and goes through again
+        assert seen == [True, False]
+
+        saved.update(OVERLAY_X=100, OVERLAY_Y=100, OVERLAY_SIZE=128)
+        overlay._place()
+        scale = overlay._scale
+        assert overlay._placed[:2] == (round(100 * scale), round(100 * scale))   # goes where she was put
+        before = overlay._placed[2]
+        overlay.set_move_mode(True)
+
+        class Wheel:
+            delta = 120
+        overlay._on_wheel(Wheel())                                               # scroll up: one block bigger
+        assert overlay._placed[2] == before + sprite.CELLS
+        assert saved["OVERLAY_SIZE"] > 128
+        overlay.set_move_mode(False)
+        root.update()
+    finally:
+        so._setting, so._save_settings = real_setting, real_save
+        so._move_listeners.remove(seen.append)
+        overlay.active = False
+        so._instance = None
         root.destroy()
 
 

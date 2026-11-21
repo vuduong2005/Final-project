@@ -33,6 +33,11 @@ SPECS = {
     "STT_MODEL": {"type": str, "choices": ("tiny.en", "base.en", "small.en")},
     "VOICE_SILENCE_SECONDS": {"type": float, "min": 0.5, "max": 3.0},
     "VOICE_BEEPS": {"type": bool},
+    # Maria on screen: her size in pixels, and where her top-left corner sits in screen pixels
+    # (both -1 = the bottom-right corner). A screen left of the main one has negative positions.
+    "OVERLAY_SIZE": {"type": int, "min": 64, "max": 640},
+    "OVERLAY_X": {"type": int, "min": -20000, "max": 20000},
+    "OVERLAY_Y": {"type": int, "min": -20000, "max": 20000},
     # Timing (seconds)
     "SCREENSHOT_INTERVAL": {"type": float, "min": 0.1, "max": 5.0},
     "MIN_ANALYSIS_INTERVAL": {"type": float, "min": 0.5, "max": 30.0},

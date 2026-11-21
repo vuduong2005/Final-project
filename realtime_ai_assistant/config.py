@@ -244,6 +244,12 @@ STT_MODEL = "base.en"          # speech-to-text model: "tiny.en" (fastest), "bas
 VOICE_SILENCE_SECONDS = 1.2    # a pause this long ends your phrase
 VOICE_BEEPS = True             # a short tone when she starts and stops listening
 
+# --- Maria on screen (the little portrait) ---
+# Set with "Move Maria" in the Status window: drag her anywhere, scroll over her to resize.
+OVERLAY_SIZE = 128             # her size in pixels (snapped so her pixel art stays sharp)
+OVERLAY_X = -1                 # where her top-left corner sits on the screen; -1 = the bottom-right corner
+OVERLAY_Y = -1
+
 # ============================================================================
 # ADVANCED SETTINGS
 # ============================================================================
@@ -380,6 +386,9 @@ _ADMIN_OVERRIDABLE_KEYS = {
     "STT_MODEL": str,
     "VOICE_SILENCE_SECONDS": float,
     "VOICE_BEEPS": _as_bool,
+    "OVERLAY_SIZE": int,
+    "OVERLAY_X": int,
+    "OVERLAY_Y": int,
     "USE_GENERAL_MODEL": _as_bool,
     "USE_MOBS_MODEL": _as_bool,
     "USE_BLOCKS_MODEL": _as_bool,

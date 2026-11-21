@@ -1,9 +1,14 @@
-"""Maria as pixel art: 64x64 blocks, three moods. The frames come from maria_sprite_sheet.png
-(11 frames in a row, in the order of _frame_order()); the code below can still draw them.
+"""Maria as pixel art: 64x64 blocks. The frames come from maria_sprite_sheet.png (26 frames in a
+row, in the order of _frame_order()); the code below can still draw the first 11.
 
   idle  - eyes open, small smile (and a blink frame)
   talk  - happy closed eyes, blush, an open smiling mouth that follows her voice
   alarm - wide shocked eyes and a big screaming mouth, for danger warnings
+
+Five more faces (hand-drawn, only in the sheet) show what a line feels like: sad, stunned,
+excited, annoyed and blushing. Each has FACE_STEPS mouth positions (closed to open) that follow
+her voice. core/emotion.py picks the face from the words of the line. When the sheet has no
+frames for a face, she shows the ordinary talking face instead.
 
 She is laid out on an 800x800 design grid, drawn four times larger than needed, and then every
 block takes the most common flat colour of the area it covers. One frame takes about 0.1 s to
@@ -19,6 +24,8 @@ DESIGN = 800
 CELLS = 64                     # blocks across and down
 TALK_STEPS = 6                 # mouth positions while talking (0 = closed smile)
 ALARM_STEPS = 3                # mouth positions while warning
+FACES = ("sad", "stunned", "excited", "annoyed", "blushing")   # in sheet order
+FACE_STEPS = 3                 # mouth positions for each face
 
 HAIR, HAIR_DARK, HAIR_LIGHT = (124, 82, 62), (92, 58, 46), (160, 114, 90)
 SKIN, SKIN_SHADE, BLUSH = (253, 234, 217), (240, 206, 188), (246, 170, 168)
@@ -27,7 +34,16 @@ TOP, CARDIGAN, CARDIGAN_SHADE = (250, 250, 250), (170, 218, 224), (134, 190, 200
 IRIS, IRIS_DARK = (146, 136, 212), (88, 78, 160)
 MOUTH_IN, TONGUE = (150, 58, 70), (232, 130, 132)
 WHITE = (255, 255, 255)
-GLOW, GLOW_ALARM = (255, 240, 200), (255, 70, 60)
+GLOW, GLOW_ALARM = (150, 235, 140), (255, 70, 60)   # green while talking, red for danger
+# The ring of light around her while she speaks, per mood (colours chosen by David).
+GLOW_COLOURS = {
+    "talk": GLOW, "alarm": GLOW_ALARM,
+    "sad": (120, 170, 255),        # blue
+    "stunned": (190, 140, 255),    # purple
+    "excited": (255, 230, 110),    # yellow
+    "annoyed": (255, 160, 60),     # orange
+    "blushing": (255, 150, 200),   # pink
+}
 
 _COLOURS = [HAIR, HAIR_DARK, HAIR_LIGHT, SKIN, SKIN_SHADE, BLUSH, LINE, TOP, CARDIGAN, CARDIGAN_SHADE,
             IRIS, IRIS_DARK, MOUTH_IN, TONGUE, WHITE]
@@ -283,29 +299,38 @@ def render(level: float = 0.0, blink: bool = False, mood: str = "idle") -> Image
     return Image.merge("RGBA", (*flat.resize((CELLS, CELLS), Image.NEAREST).convert("RGB").split(), alpha))
 
 
-def frame_key(mood: str, level: float = 0.0, blink: bool = False) -> Tuple:
-    """Which ready-made frame fits this moment."""
+def frame_key(mood: str, level: float = 0.0, blink: bool = False, frames=None) -> Tuple:
+    """Which ready-made frame fits this moment. A face mood (sad, stunned, ...) uses its own
+    frames when `frames` has them (or when no `frames` are given), else the talking face."""
     level = max(0.0, min(1.0, level))
+    if mood in FACES and (frames is None or (mood, 0) in frames):
+        return (mood, round(level * (FACE_STEPS - 1)))
     if mood == "alarm":
         return ("alarm", round(level * (ALARM_STEPS - 1)))
-    if mood == "talk":
+    if mood == "talk" or mood in FACES:
         return ("talk", round(level * (TALK_STEPS - 1)))
     return ("idle", bool(blink))
 
 
-def _frame_order():
-    """The keys of every frame, in the order they sit in the sprite sheet (left to right)."""
+def _base_order():
+    """The keys of the 11 frames the code can draw, in sheet order."""
     return ([("idle", False), ("idle", True)] + [("talk", i) for i in range(TALK_STEPS)]
             + [("alarm", i) for i in range(ALARM_STEPS)])
 
 
+def _frame_order():
+    """The keys of every frame, in the order they sit in the sprite sheet (left to right)."""
+    return _base_order() + [(face, i) for face in FACES for i in range(FACE_STEPS)]
+
+
 def _frames_from_sheet() -> Dict[Tuple, Image.Image]:
-    """Cut the hand-cleaned sprite sheet (one row of CELLS x CELLS frames) into frames."""
+    """Cut the hand-cleaned sprite sheet (one row of CELLS x CELLS frames) into frames. An older
+    11-frame sheet (no mood faces yet) still works: those moods then show the talking face."""
     sheet = Image.open(SHEET_PATH).convert("RGBA")
-    keys = _frame_order()
-    if sheet.size != (CELLS * len(keys), CELLS):
-        raise ValueError("sprite sheet is %dx%d, expected %dx%d" % (*sheet.size, CELLS * len(keys), CELLS))
-    return {k: sheet.crop((i * CELLS, 0, (i + 1) * CELLS, CELLS)) for i, k in enumerate(keys)}
+    for keys in (_frame_order(), _base_order()):
+        if sheet.size == (CELLS * len(keys), CELLS):
+            return {k: sheet.crop((i * CELLS, 0, (i + 1) * CELLS, CELLS)) for i, k in enumerate(keys)}
+    raise ValueError("sprite sheet is %dx%d, expected %dx%d" % (*sheet.size, CELLS * len(_frame_order()), CELLS))
 
 
 def _frames_from_code() -> Dict[Tuple, Image.Image]:
@@ -329,13 +354,14 @@ def build_frames() -> Dict[Tuple, Image.Image]:
     return _frames_from_code()
 
 
-def with_glow(sprite: Image.Image, mood: str, level: float) -> Image.Image:
-    """The frame with a ring of light around her outline: warm while talking, red and thicker
-    for a warning, brighter when she is louder."""
-    alpha = sprite.getchannel("A")
+def with_glow(sprite: Image.Image, mood: str, level: float, outline_of: Image.Image = None) -> Image.Image:
+    """The frame with a ring of light around her outline in the colour of the mood (GLOW_COLOURS:
+    green while talking, red and thicker for a warning), brighter when she is louder. Pass `outline_of` (her plain idle frame) to ring
+    only her body, not the sparkles and marks that some faces draw around her head."""
+    alpha = (outline_of if outline_of is not None else sprite).getchannel("A")
     solid = alpha.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))      # close small gaps
     ring = ImageChops.subtract(solid.filter(ImageFilter.MaxFilter(5 if mood == "alarm" else 3)), solid)
     strength = 0.55 + 0.45 * max(0.0, min(1.0, level))
-    glow = Image.new("RGBA", sprite.size, (GLOW_ALARM if mood == "alarm" else GLOW) + (0,))
+    glow = Image.new("RGBA", sprite.size, GLOW_COLOURS.get(mood, GLOW) + (0,))
     glow.putalpha(ring.point(lambda a: int(a * strength)))
     return Image.alpha_composite(glow, sprite)
