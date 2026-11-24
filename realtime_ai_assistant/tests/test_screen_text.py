@@ -58,7 +58,8 @@ def test_boxes_follow_screen_size_not_a_fixed_size():
             l, t, r, b = st.region_box(name, w, h)
             assert 0 <= l <= r <= w and 0 <= t <= b <= h, (size, name, (l, t, r, b))
         assert st.region_box("subtitles", w, h)[2] == w          # touches the right edge
-        assert st.region_box("chat", w, h)[0] == 0               # touches the left edge
+        scale = st.auto_gui_scale(w, h)
+        assert st.region_box("chat", w, h)[0] == 2 * scale       # at the left edge (2 units in)
         assert st.region_box("toast", w, h)[2] == w and st.region_box("toast", w, h)[1] == 0
         l, _, r, _ = st.region_box("item_name", w, h)
         assert abs((l + r) / 2 - w / 2) <= 1                     # centred
@@ -85,12 +86,46 @@ def test_gui_scale_is_capped_to_what_fits_the_window():
 
 
 def test_item_name_box_sits_where_the_real_text_was_measured():
-    # Measured on one real capture: the item name text sits 60 to 51 GUI units above the bottom
-    # edge of the picture, centred. At 1280x720 (scale 3) that is 180 to 153 px up.
+    # Measured on real captures (survival): the item name text sits 59 to 51 GUI units above
+    # the bottom edge, centred. At 1280x720 (scale 3) that is 177 to 153 px up.
     l, t, r, b = st.region_box("item_name", 1280, 720)
-    assert t <= 720 - 60 * 3 and b >= 720 - 51 * 3, (t, b)
-    assert t > 720 - 70 * 3 and b < 720 - 45 * 3, (t, b)           # and not much bigger than that
+    assert t <= 720 - 59 * 3 and b >= 720 - 51 * 3, (t, b)
+    assert t > 720 - 66 * 3 and b <= 720 - 47 * 3, (t, b)          # one thin line, above the chat
     assert l < 640 < r and abs((l + r) / 2 - 640) < 2              # centred
+
+
+def test_chat_box_is_only_the_newest_line_just_above_the_health_bar():
+    # Measured: the bottom chat line is 48 to 40 units above the bottom edge (scale 3: 144-120 px)
+    l, t, r, b = st.region_box("chat", 1280, 720)
+    assert t <= 720 - 48 * 3 and b >= 720 - 40 * 3, (t, b)
+    assert b <= 720 - 38 * 3 and t > 720 - 60 * 3, (t, b)          # thin, not the old tall box
+    assert 0 < l <= 3 * 2 and r <= 320 * 3                         # starts 2 units in (new-message bar)
+    it = st.region_box("item_name", 1280, 720)
+    assert it[3] <= b and it[1] < t                                # the item line is above it
+
+
+def test_item_name_box_is_as_wide_as_the_hotbar_and_a_cut_name_is_not_chat():
+    l, t, r, b = st.region_box("item_name", 1280, 720)
+    assert r - l == 182 * 3 and abs((l + r) / 2 - 640) < 2          # the hotbar's width, centred
+    cl, ct, cr, cb = st.region_box("chat", 1280, 720)
+    sl, st_, sr, sb = st.region_box("subtitles", 1280, 720)
+    assert sr == 1280                                               # subtitles touch the right edge
+    owned = {"name taggggggggggggggggggggggggggggg"}
+    assert st._is_owned("Name Tagggggggggggggggggg", owned)          # the cut left part
+    assert st._is_owned("name tagggggggggggggggggg", owned)
+    assert not st._is_owned("<Steve> name tag", owned)               # real chat stays
+    assert not st._is_owned("ok", {"ok dirt"}) and st._is_owned("dirt", {"dirt"})
+
+
+def test_toast_and_death_boxes_touch_but_do_not_overlap():
+    # On a 640-unit-wide screen (GUI 4 on 2560 px) the death box ends where the toast box starts,
+    # so a toast cannot be read as a death message. (A narrower game screen has less room and
+    # the two boxes share a strip; the toast owns the lines there, see _OVERLAP_OWNERS.)
+    for w, h, scale in [(2560, 1566, 4), (1920, 1080, 3), (1280, 720, 2)]:
+        d = st.region_box("death_screen", w, h, gui_scale=scale)
+        t = st.region_box("toast", w, h, gui_scale=scale)
+        assert d[2] <= t[0] + 1, ((w, h), d, t)
+        assert t[2] == w and t[1] == 0
 
 
 def test_boxes_grow_with_gui_scale():
@@ -269,6 +304,43 @@ def test_advancement_in_chat_and_toast():
     t = facts_for("toast", ["Advancement Made!", "Stone Age"])
     assert t == [ScreenFact("advancement", "Stone Age")]
     assert facts_for("toast", ["Stone Age"]) == []          # no header, no fact
+
+
+def test_recipe_toast_is_a_small_fixed_fact_never_its_own_text():
+    f = facts_for("toast", ["New Recipes Unlocked!", "Check your recipe book"])
+    assert f == [ScreenFact("recipe_unlocked", st.RECIPE_TEXT)]
+    assert facts_for("toast", ["Check your recipe book"]) == []           # no header, no fact
+    assert facts_for("toast", ["Advancement Made!", "Stone Age"])[0].kind == "advancement"
+    # chat can say anything: it never becomes a recipe fact (only the toast box does)
+    assert all(x.kind != "recipe_unlocked" for x in facts_for("chat", ["<Bob> New Recipes Unlocked!"]))
+    assert all(x.kind != "recipe_unlocked" for x in facts_for("subtitles", ["New Recipes Unlocked!"]))
+    # the model only gets our own wording
+    line = st.model_lines(f)[0]
+    assert "recipe" in line and "Check your" not in line and "Unlocked" not in line
+
+
+def test_recipe_toast_bursts_make_one_fact_a_minute():
+    clock = Clock()
+    fake = FakeReader({"toast": ["New Recipes Unlocked!", "Check your recipe book"]})
+    reader = ScreenTextReader(fake, now=clock)
+    assert [f.kind for f in reader.process(frame(shade=200))] == ["recipe_unlocked"]
+    for shade in (210, 220, 230):                           # more toasts right after, new picture each
+        clock.t += 6
+        assert reader.process(frame(shade=shade)) == []
+    clock.t += 60
+    assert [f.kind for f in reader.process(frame(shade=250))] == ["recipe_unlocked"]
+
+
+def test_stacked_toasts_each_give_their_own_fact():
+    lines = ["Advancement Made!", "Sneak 100", "Advancement Made!", "Cover Me with Diamonds"]
+    assert facts_for("toast", lines) == [ScreenFact("advancement", "Sneak 100"),
+                                         ScreenFact("advancement", "Cover Me with Diamonds")]
+    mixed = ["Advancement Made!", "Sneak 100", "New Recipes Unlocked!", "Check your recipe book"]
+    assert [f.kind for f in facts_for("toast", mixed)] == ["advancement", "recipe_unlocked"]
+    # a name that happens to look like a header is skipped as a name, not read as a new toast
+    assert len(facts_for("toast", ["Goal Reached!", "Goal Reached!"])) == 1
+    # one toast with a misread header still counts
+    assert facts_for("toast", ["Advancement Mad!", "Sneak 100"]) == [ScreenFact("advancement", "Sneak 100")]
 
 
 def test_death_screen_and_held_item():
@@ -599,9 +671,13 @@ def test_reader_returning_the_wrong_type_is_an_error_not_junk():
         assert reader.process(frame()) == []                 # no crash, no facts
         assert not reader._changes._last, value              # not remembered: tried again
     # a list with odd items becomes plain strings: None is dropped, 5 becomes "5"
-    reader = ScreenTextReader(Bad([None, 5, "Steve was slain by Zombie"]), now=Clock())
+    class ChatOnly(Bad):
+        def read(self, region, crop):                        # only the chat box has any text
+            return self.value if region == "chat" else []
+
+    reader = ScreenTextReader(ChatOnly([None, 5, "Steve was slain by Zombie"]), now=Clock())
     texts = [(f.kind, f.text) for f in reader.process(frame())]
-    # every area gets the same list, so chat sees: "5" -> chat, the death line -> death_claim
+    # chat sees: "5" -> chat, the death line -> death_claim
     assert ("chat", "5") in texts and ("death_claim", "was slain by Zombie") in texts, texts
     assert not any(t == "None" for _, t in texts)
 

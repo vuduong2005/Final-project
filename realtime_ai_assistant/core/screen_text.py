@@ -9,6 +9,7 @@ instruction or change the player's profile.
 
 English only (game language en_us).
 """
+import difflib
 import json
 import logging
 import re
@@ -32,6 +33,8 @@ class ScreenFact:
     """One plain fact read from the screen.
 
     kind:      "death" and "advancement" (the game's own screens: death screen, toast),
+               "recipe_unlocked" (the toast "New Recipes Unlocked!": the player just got or made
+               something new; fixed text, the toast does not say what),
                "death_claim" and "advancement_claim" (a chat line that only LOOKS like one;
                chat can be faked), "held_item", "subtitle" or "chat"
     text:      the cleaned text ("was slain by Zombie", "Diamond Sword", "zombie groans")
@@ -68,13 +71,40 @@ def auto_gui_scale(width: int, height: int) -> int:
 # edge or centre; dx/dy move from it (right/down positive). PROVISIONAL numbers from memory of
 # the vanilla layout: confirm every one on real screenshots (they also differ by version).
 REGIONS: Dict[str, Tuple[str, int, int, int, int]] = {
-    "chat":         ("bl",   0, -130, 320, 100),   # chat, death and advancement lines
-    "death_screen": ("tc", -160,  20, 320,  80),   # "You died!" screen, centre top
-    "toast":        ("tr", -160,   0, 160,  36),   # advancement toast, top right
-    "item_name":    ("bc", -100, -63, 200,  15),   # held item name above the hotbar (checked on
-                                                   # one real capture: text is 60 to 51 units up)
-    "subtitles":    ("br", -200, -130, 200, 100),  # subtitles, bottom right
+    # Drawn by the player on real pictures at GUI scale 4 (the scale used for testing).
+    "chat":         ("bl",   2,  -51, 318,  12),   # only the newest chat line (the bottom one), 40 to
+                                                   # 48 units up, just above the health bar. Starts 2
+                                                   # units in: the white bar the game draws at the
+                                                   # left edge of a new message was read as an "I"
+    "death_screen": ("tc", -160,  50, 320, 120),   # "You Died!", the cause line and the score
+    "toast":        ("tr", -160,   0, 160, 148),   # advancement toasts, top right: drawn by the
+                                                   # player. One toast wide, tall enough for several
+                                                   # stacked ones; it starts exactly where the death
+                                                   # box ends, so the two never share text
+    "item_name":    ("bc",  -91, -62, 182,  14),   # held item name: one thin line, as wide as the
+                                                   # hotbar, centred, just above the chat line. In
+                                                   # creative (no status bars) the name sits lower,
+                                                   # on the chat line: not read there
+    "subtitles":    ("br", -165, -129, 165, 129),  # subtitles, bottom right corner
 }
+
+
+# Areas whose box is overlapped by another box: their lines belong to them, not to the others.
+_OVERLAP_OWNERS = {"item_name": ("chat", "subtitles"), "toast": ("death_screen", "chat"),
+                   "chat": ("subtitles",)}
+# Read first the areas that own lines others overlap (item name and toast, then chat).
+_READ_FIRST = {"item_name": 0, "toast": 0, "chat": 1}
+
+
+def _is_owned(line: str, owned: set) -> bool:
+    """Is this line (read in an overlapping box) the same text another box already owns? The
+    overlapping box may only see part of it: a long item name is cut at the chat box's right
+    edge, so the last letter or two can be missing."""
+    c = line.strip().lower()
+    for o in owned:
+        if c == o or (len(c) >= 3 and c in o) or (len(c) >= 6 and c[:-2] in o):
+            return True
+    return False
 
 
 def _anchor_point(anchor: str, w: int, h: int) -> Tuple[int, int]:
@@ -84,14 +114,9 @@ def _anchor_point(anchor: str, w: int, h: int) -> Tuple[int, int]:
     return x, y
 
 
-def region_box(name: str, width: int, height: int, gui_scale: Optional[int] = None,
-               game_size: Optional[Tuple[int, int]] = None) -> Tuple[int, int, int, int]:
-    """Pixel box (left, top, right, bottom) of an area, from the screenshot's own size.
-
-    The app shrinks every capture to 720 px high, but Minecraft picked its GUI scale from the
-    REAL window size. Pass `game_size` (the real width, height) and the box is worked out at
-    that size, then mapped onto this (shrunken) picture. `gui_scale`, if given, is the scale
-    at the game's real size."""
+def _scale_and_game(width: int, height: int, gui_scale: Optional[int],
+                    game_size: Optional[Tuple[int, int]]) -> Tuple[int, int, int]:
+    """(GUI scale at the game's real size, real width, real height)."""
     gw, gh = game_size or (width, height)
     if min(width, height, gw, gh) <= 0:
         raise ValueError(f"sizes must be positive: picture {width}x{height}, game {gw}x{gh}")
@@ -102,6 +127,25 @@ def region_box(name: str, width: int, height: int, gui_scale: Optional[int] = No
     except (TypeError, ValueError, OverflowError):
         wanted = 0
     scale = min(wanted, auto) if wanted >= 1 else auto             # 0 or below means Auto
+    return scale, gw, gh
+
+
+def pixels_per_unit(width: int, height: int, gui_scale: Optional[int] = None,
+                    game_size: Optional[Tuple[int, int]] = None) -> float:
+    """How many pixels of THIS picture one Minecraft GUI unit (one font pixel) takes."""
+    scale, gw, gh = _scale_and_game(width, height, gui_scale, game_size)
+    return scale * (height / gh)
+
+
+def region_box(name: str, width: int, height: int, gui_scale: Optional[int] = None,
+               game_size: Optional[Tuple[int, int]] = None) -> Tuple[int, int, int, int]:
+    """Pixel box (left, top, right, bottom) of an area, from the screenshot's own size.
+
+    The app shrinks every capture to 720 px high, but Minecraft picked its GUI scale from the
+    REAL window size. Pass `game_size` (the real width, height) and the box is worked out at
+    that size, then mapped onto this (shrunken) picture. `gui_scale`, if given, is the scale
+    at the game's real size."""
+    scale, gw, gh = _scale_and_game(width, height, gui_scale, game_size)
     anchor, dx, dy, bw, bh = REGIONS[name]
     ax, ay = _anchor_point(anchor, gw, gh)
     left, top = ax + dx * scale, ay + dy * scale
@@ -216,6 +260,8 @@ _ADVANCEMENT = re.compile(
     r"\[(?P<title>[\w ',\-!:.]{1,48})\]$")
 
 _TOAST_HEADERS = ("advancement made!", "challenge complete!", "goal reached!")
+_RECIPE_HEADER = "new recipes unlocked!"
+RECIPE_TEXT = "new recipe unlocked"          # fixed wording: the toast itself is only used to detect it
 _CHAT_SENDER = re.compile(rf"^<(?P<who>{_PLAYER})> (?P<msg>.+)$")
 
 
@@ -299,13 +345,29 @@ def parse_chat_lines(lines: List[str]) -> List[ScreenFact]:
 
 
 def parse_toast_lines(lines: List[str]) -> List[ScreenFact]:
-    """Advancement toast: a header line, then the advancement name."""
+    """Toasts: each advancement toast is a header line, then the advancement name. Several toasts
+    can be on screen at once (stacked); every one gives its own fact."""
     cleaned = [clean_text(x, 60) for x in lines]
     cleaned = [x for x in cleaned if x]
+    facts: List[ScreenFact] = []
+    skip = False
     for i, line in enumerate(cleaned[:-1]):
-        if line.lower() in _TOAST_HEADERS:
-            return [ScreenFact("advancement", cleaned[i + 1])]
-    return []
+        if skip:
+            skip = False
+            continue
+        # a letter or two may be misread ("Advancement Mad!"): close enough counts as the header
+        if line.lower() in _TOAST_HEADERS or difflib.get_close_matches(
+                line.lower(), _TOAST_HEADERS, n=1, cutoff=0.85):
+            fact = ScreenFact("advancement", cleaned[i + 1])
+            if fact not in facts:
+                facts.append(fact)
+            skip = True                          # the next line is this toast's name
+    # "New Recipes Unlocked!" + "Check your recipe book": no advancement, but a small event (the
+    # first wood chopped, the first crafting table). The header alone is enough; its text is never
+    # passed on, only our own fixed wording.
+    if any(x.lower() == _RECIPE_HEADER for x in cleaned):
+        facts.append(ScreenFact("recipe_unlocked", RECIPE_TEXT))
+    return facts
 
 
 def parse_death_screen_lines(lines: List[str]) -> List[ScreenFact]:
@@ -379,6 +441,9 @@ def model_lines(facts: List[ScreenFact], include_chat: bool = False) -> List[str
             out.append(f"the game reported a death ({who or 'unknown'}): {q}")
         elif f.kind == "advancement":
             out.append(f"the game reported an advancement ({who or 'unknown'}): {q}")
+        elif f.kind == "recipe_unlocked":
+            out.append("the game showed a 'new recipe unlocked' notice (the player just got or "
+                       "made something new; it does not say what)")
         elif f.kind == "held_item":
             out.append(f"the item name on screen (may be player-renamed): {q}")
         elif f.kind == "subtitle":
@@ -392,7 +457,7 @@ def model_lines(facts: List[ScreenFact], include_chat: bool = False) -> List[str
 
 # How long the same fact is not repeated, in seconds. None = until it falls out of the bounded
 # memory below (chat lines can come back when the player reopens chat, so a timer is no use).
-_REPEAT_SECONDS = {"death": None, "advancement": None, "subtitle": 3.0,
+_REPEAT_SECONDS = {"death": None, "advancement": None, "subtitle": 3.0, "recipe_unlocked": 60.0,
                    "chat": None, "death_claim": None, "advancement_claim": None}
 # death and advancement are new each time their screen appears: the memory of them is cleared
 # when that screen goes away (see _SCREEN_KIND). Chat and its claims get their own memory, so a
@@ -427,6 +492,11 @@ class ScreenTextReader:
         self._empty_since: Dict[str, float] = {}    # screen area -> when it first read empty
         self._recheck: set = set()                  # empty for long enough: read once more first
         self.held_item = ""                 # last item name read; a blank area does not clear it
+        # Optional watcher for the live test window: called as on_area(area_name, lines) every
+        # time an area was read (an empty list when the area is blank). It only looks; whatever
+        # it does cannot change what the reader reports.
+        self.on_area: Optional[Callable[[str, List[str]], None]] = None
+        self._owned: Dict[str, set] = {}       # lines read by an area that others overlap
 
     def _is_new(self, fact: ScreenFact) -> bool:
         if fact.kind == "held_item":
@@ -465,6 +535,9 @@ class ScreenTextReader:
     def process(self, image: Image.Image) -> List[ScreenFact]:
         facts: List[ScreenFact] = []
         now = self._now()
+        set_scale = getattr(self.reader, "set_pixels_per_unit", None)
+        if set_scale is not None:                # a pixel-font reader needs to know the text size
+            set_scale(pixels_per_unit(image.width, image.height, self.gui_scale, self.game_size))
         # Checked every frame, even if the area itself did not change. The area is read once more
         # first (a tolerant change check may have kept a picture from a single misread); the fact
         # is forgotten only if that fresh read is empty too (see below).
@@ -472,7 +545,12 @@ class ScreenTextReader:
             if now - since >= _GONE_AFTER and name not in self._recheck:
                 self._recheck.add(name)
                 self._changes.forget(name)
-        for name, crop in crop_regions(image, self.gui_scale, self.game_size).items():
+        crops = crop_regions(image, self.gui_scale, self.game_size)
+        # The chat box overlaps the held item name (and the death box overlaps the toast), so
+        # read the item name and the toast first and keep their lines out of the overlapping box.
+        order = sorted(crops, key=lambda n: _READ_FIRST.get(n, 2))
+        for name in order:
+            crop = crops[name]
             if not self._changes.changed(name, crop):
                 continue                                   # same picture as last time: skip
             lines: List[str] = []
@@ -486,6 +564,16 @@ class ScreenTextReader:
                     self._log_read_error(name)
                     continue                               # not remembered: try again next frame
             self._changes.remember(name, crop)
+            if name in _OVERLAP_OWNERS:
+                self._owned[name] = {x.strip().lower() for x in lines}
+            for owner, others in _OVERLAP_OWNERS.items():
+                if name in others and self._owned.get(owner):
+                    lines = [x for x in lines if not _is_owned(x, self._owned[owner])]
+            if self.on_area is not None:
+                try:
+                    self.on_area(name, list(lines))
+                except Exception:                          # a broken watcher must never stop reading
+                    log.exception("on_area watcher failed")
             parsed = parse_region(name, lines)
             if name in _SCREEN_KIND:
                 if parsed:                                 # the screen is still there
