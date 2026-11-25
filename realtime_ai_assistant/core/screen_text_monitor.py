@@ -89,6 +89,7 @@ class ScreenTextMonitor:
         self._screen_key = None
         self._lines: Dict[str, List[str]] = {}
         self.facts: Deque[st.ScreenFact] = deque(maxlen=facts_kept)
+        self.last_new: List[st.ScreenFact] = []        # the facts that were new in the last step
 
     def _screen_reader(self, gui_scale: Optional[int],
                        game_size: Optional[Tuple[int, int]] = None) -> st.ScreenTextReader:
@@ -115,6 +116,7 @@ class ScreenTextMonitor:
             # seen, so they do not come back as "new" when the picture returns. The reader is
             # only replaced when the scale or picture size changes (see _screen_reader).
             self._lines.clear()
+            self.last_new = []
             if self._screen is not None:
                 for name in st.REGIONS:                # re-read every area next time, so the
                     self._screen._changes.forget(name) # board fills again even if unchanged
@@ -132,6 +134,7 @@ class ScreenTextMonitor:
         else:
             new = self._screen_reader(gui_scale).process(picture)
         elapsed = (time.perf_counter() - started) * 1000.0
+        self.last_new = list(new)
         for fact in new:
             self.facts.appendleft(fact)                # newest first
         return Snapshot(

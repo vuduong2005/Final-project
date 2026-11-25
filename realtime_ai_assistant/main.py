@@ -430,7 +430,7 @@ def main():
     
     logger.info("🤖 Initializing AI Handler with MultiModelDetector...")
     try:
-        ai_handler = AIHandler()
+        ai_handler = AIHandler(watch_screen_text=True)    # also reads the text on the game screen (GUI scale 4)
         logger.info("✅ AI Handler initialized successfully")
         # Load the language model into the GPU in the background (20-30 s the first time) so her first reply is fast
         threading.Thread(target=ai_handler.generator.warm_up, daemon=True, name="ModelWarmUp").start()
