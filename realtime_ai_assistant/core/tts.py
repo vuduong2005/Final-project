@@ -18,6 +18,7 @@ from piper import PiperVoice
 from piper.config import SynthesisConfig
 from core.settings import get as get_setting
 from core import speech_state
+from core import lauriel_voice
 
 logger = get_logger()
 
@@ -28,10 +29,43 @@ _tts_engine_ready = True
 
 # --- Piper (base TTS) config ---
 PIPER_MODEL_PATH = "en_US-amy-medium.onnx"
-# Her own trained voice: two speakers in one model, "calm" for normal lines and "scared" for danger warnings
+# Her own trained voice: six speakers in one model (normal, happy, sad, surprised, scared, screaming).
+# Maria uses only two of them: "normal" for ordinary lines and "scared" for danger warnings.
 MARIA_MODEL_PATH = "maria.onnx"
-MARIA_SPEAKERS = {"talk": "calm", "alarm": "scared"}      # mood -> speaker name in maria.onnx.json
-MARIA_SPEAKER_IDS = {"calm": 0, "scared": 1}               # used when the json has no speaker names
+MARIA_SPEAKERS = {"talk": "normal", "alarm": "scared"}    # mood -> speaker name in maria.onnx.json
+MARIA_SPEAKER_IDS = {"normal": 0, "happy": 1, "sad": 2, "surprised": 3, "scared": 4, "screaming": 5}   # used when the json has no names
+# A second trained voice, "Lauriel": six speakers (normal, happy, scared, angry, sad, surprised; trained to epoch 903)
+# plus blends of them. Which one a line gets depends on its mood: core/lauriel_voice.py RECIPES. LAURIEL_SPEAKERS
+# only names the voice for voice_target (the warning cache key); it does not choose the speaker that is heard.
+# Its json names its speakers, so no id table is needed here.
+LAURIEL_MODEL_PATH = "lauriel.onnx"
+LAURIEL_SPEAKERS = {"talk": "normal", "alarm": "scared"}
+# Piper's randomness per speaker (noise_scale, noise_w). Listening tests: the normal speaker is much livelier at 0.85 / 1.0
+# (flat at Piper's default); the scared speaker glitches no less at any setting, so it keeps the default.
+MARIA_NOISE = {"scared": (0.667, 0.8)}   # the normal speaker's two numbers are the Status window sliders (MARIA_VARIATION, MARIA_RHYTHM)
+LAURIEL_NOISE = (0.667, 0.8)             # Lauriel: Piper's own numbers, what her listening clips were made with (every speaker but normal)
+
+
+def maria_noise(speaker_name):
+    """(noise_scale, noise_w) for one of her speakers, or None to keep the voice style's own numbers."""
+    if speaker_name == "normal":
+        return get_setting("MARIA_VARIATION"), get_setting("MARIA_RHYTHM")
+    return MARIA_NOISE.get(speaker_name)
+
+
+def lauriel_noise(speaker_name):
+    """(noise_scale, noise_w) for one of Lauriel's speakers: her own Status window sliders for normal, fixed for the rest."""
+    if speaker_name == "normal":
+        return get_setting("LAURIEL_VARIATION"), get_setting("LAURIEL_RHYTHM")
+    return LAURIEL_NOISE
+
+
+def voice_noise(model_path, speaker_name):
+    """The noise numbers for a trained voice (each voice model has its own settings), or None for the standard voice."""
+    if model_path == LAURIEL_MODEL_PATH:
+        return lauriel_noise(speaker_name)
+    return maria_noise(speaker_name)
+
 
 SENTENCE_SILENCE = 0.2
 
@@ -87,7 +121,10 @@ def _cache_folder() -> str:
 
 def _warning_key(text: str, style: dict) -> tuple:
     """Everything that changes how a line sounds, so a changed setting never plays an old clip."""
-    return (text, voice_target("alarm"), tuple(sorted(style.items())), get_setting("TTS_SPEED"), get_setting("TTS_VOLUME"))
+    target = voice_target("alarm")
+    return (text, target, tuple(sorted(style.items())), get_setting("TTS_SPEED"), get_setting("TTS_VOLUME"),
+            voice_noise(*target) if target[1] else None,                          # her noise numbers too, so moving a slider never plays an old clip
+            get_setting("LAURIEL_SOFTNESS") if target[0] == LAURIEL_MODEL_PATH else None)   # and Lauriel's Softness
 
 
 def _remember_warning(key: tuple, wav_path: str):
@@ -187,18 +224,29 @@ def maria_available() -> bool:
     return os.path.exists(MARIA_MODEL_PATH) and os.path.exists(MARIA_MODEL_PATH + ".json")
 
 
+def lauriel_available() -> bool:
+    """Is the Lauriel voice installed (lauriel.onnx and its json next to the app)?"""
+    return os.path.exists(LAURIEL_MODEL_PATH) and os.path.exists(LAURIEL_MODEL_PATH + ".json")
+
+
 def voice_target(mood: str = "talk"):
-    """(model file, speaker name or None) for a line. Her own voice when it is chosen and installed, otherwise the
-    standard voice, whatever the setting says."""
-    if get_setting("TTS_MODEL") == "maria" and maria_available():
-        return MARIA_MODEL_PATH, MARIA_SPEAKERS["alarm" if mood == "alarm" else "talk"]
+    """(model file, speaker name or None) for a line. A trained voice (Maria or Lauriel) when it is chosen and
+    installed, otherwise the standard voice, whatever the setting says."""
+    choice = get_setting("TTS_MODEL")
+    key = "alarm" if mood == "alarm" else "talk"
+    if choice == "maria" and maria_available():
+        return MARIA_MODEL_PATH, MARIA_SPEAKERS[key]
+    if choice == "lauriel" and lauriel_available():
+        return LAURIEL_MODEL_PATH, LAURIEL_SPEAKERS[key]
     return PIPER_MODEL_PATH, None
 
 
 def _voice_kwargs(mood: str) -> dict:
     """Extra arguments for _generate_piper_wav: none for the standard voice (that path is unchanged)."""
     model_path, speaker_name = voice_target(mood)
-    return {} if model_path == PIPER_MODEL_PATH else {"model_path": model_path, "speaker_name": speaker_name}
+    if model_path == PIPER_MODEL_PATH:
+        return {}
+    return {"model_path": model_path, "speaker_name": speaker_name, "mood": mood}
 
 
 def _speaker_id(voice, speaker_name):
@@ -246,6 +294,10 @@ def _build_synthesis_config(style: dict = None, speaker_id: int = None):
         kwargs["noise_w"] = style["noise_w"]
     elif "noise_scale_w" in valid_fields:
         kwargs["noise_scale_w"] = style["noise_w"]
+    elif "noise_w_scale" in valid_fields and speaker_id is not None:
+        # This Piper version's name for it. Only her own voice gets it: Amy's styles never sent it before, so
+        # sending it would change how Amy sounds (a separate decision).
+        kwargs["noise_w_scale"] = style["noise_w"]
     if "sentence_silence" in valid_fields:
         kwargs["sentence_silence"] = SENTENCE_SILENCE
     if speaker_id is not None and "speaker_id" in valid_fields:
@@ -264,23 +316,147 @@ def _build_synthesis_config(style: dict = None, speaker_id: int = None):
 #         return False
 
 
+SOFTNESS_MAX_DB = 14.0          # softness 1.0 turns the high sounds down by this much
+# Lauriel's recipe (speaker, pauses, gate) lives in core/lauriel_voice.py; the clean-up amounts are here.
+# The Softness amount is her own setting, LAURIEL_SOFTNESS.
+LAURIEL_END_SILENCE = 0.3       # seconds of silence added at the end, so the player never clips the last word
+LAURIEL_ALARM_END_SILENCE = 0.1  # danger warnings: shorter, because the next warning waits for the end of this one
+
+
+def _soften_samples(samples, sample_rate, amount):
+    """The Softness filter on a float array: sounds above about 5 kHz down by up to SOFTNESS_MAX_DB, fading in from 3 kHz."""
+    import numpy as np
+    spectrum = np.fft.rfft(samples)
+    freqs = np.fft.rfftfreq(len(samples), 1.0 / sample_rate)
+    fade = np.clip((freqs - 3000.0) / 2000.0, 0.0, 1.0)            # 0 below 3 kHz, 1 above 5 kHz
+    gain = 10.0 ** (-(min(amount, 1.0) * SOFTNESS_MAX_DB * fade) / 20.0)
+    return np.fft.irfft(spectrum * gain, n=len(samples))
+
+
+def _rewrite_wav(wav_path: str, change) -> bool:
+    """Read a 16-bit mono wav, let change(samples as floats, sample rate) return new samples, write them back in place.
+    Returns True when the file was changed. A problem is logged and the file is left as it was."""
+    try:
+        import numpy as np
+        with wave.open(wav_path, "rb") as w:
+            params, frames = w.getparams(), w.readframes(w.getnframes())
+        if params.sampwidth != 2 or params.nchannels != 1 or not frames:
+            return False
+        out = change(np.frombuffer(frames, dtype="<i2").astype(np.float64), params.framerate)
+        data = np.clip(out, -32768, 32767).astype("<i2").tobytes()
+        with wave.open(wav_path, "wb") as w:
+            w.setparams(params)
+            w.writeframes(data)
+        return True
+    except Exception as e:
+        logger.warning(f"TTS clean-up skipped: {e}")
+        return False
+
+
+def soften_highs(wav_path: str, amount: float) -> bool:
+    """Turn the high sounds (hiss, harsh s and t) of a 16-bit mono wav down, in place. amount 0 = unchanged,
+    1 = strongest. Sounds above about 5 kHz are lowered by up to SOFTNESS_MAX_DB, fading in between 3 and 5 kHz,
+    so the voice keeps its body and only loses some of the sharp edge. Returns True when the file was changed."""
+    if amount <= 0:
+        return False
+    return _rewrite_wav(wav_path, lambda x, sr: _soften_samples(x, sr, amount))
+
+
+def polish_lauriel(wav_path: str, softness: float, end_silence: float = LAURIEL_END_SILENCE) -> bool:
+    """Clean up one Lauriel line, in place: gate with hold (less hiss in the pauses, soft word ends kept), Softness (less metallic top), and a short
+    silence at the end. No fade-out: in the 2026-11-23 listening test a fade-out did nothing good for the last word."""
+    import numpy as np
+
+    def change(x, sr):
+        x = lauriel_voice.gate_hold(x, sr)
+        if softness > 0:
+            x = _soften_samples(x, sr, softness)
+        return np.concatenate([x, np.zeros(int(sr * end_silence))])
+    return _rewrite_wav(wav_path, change)
+
+
+def _generate_lauriel_wav(text: str, wav_path: str, style: dict, mood: str) -> bool:
+    """Lauriel: the speaker, pauses and noise of the mood's recipe (core/lauriel_voice.py). The line is cut into pieces,
+    each piece is spoken on its own, silence is put between them, then the whole thing is cleaned up (gate, Softness,
+    a short silence at the end). Returns True when a wav was written."""
+    import numpy as np
+    recipe = lauriel_voice.recipe_for(mood)
+    pieces = lauriel_voice.split_pieces(text, recipe)
+    if not pieces:
+        return False
+    with _synthesis_lock:
+        voice = _get_piper_voice(LAURIEL_MODEL_PATH)
+        names = getattr(getattr(voice, "config", None), "speaker_id_map", None) or {}
+        name = lauriel_voice.speaker_name_in(names, recipe)
+        noise = recipe.noise or lauriel_noise(name)
+        piece_style = {**(style or voice_style(mood)), "noise": noise[0], "noise_w": noise[1]}
+        # the model's own names only: Maria's id table must never pick a speaker for Lauriel
+        syn_config = _build_synthesis_config(piece_style, names.get(name))
+        sample_rate = voice.config.sample_rate
+        slowness = getattr(syn_config, "length_scale", None) or 1.0
+
+        def speak_samples(words):
+            audio = [c.audio_float_array for c in voice.synthesize(words, syn_config=syn_config)]
+            return np.concatenate(audio).astype(np.float64) * 32767.0 if audio else None
+
+        parts = []
+        for piece, pause_after in pieces:
+            samples = None
+            spoken = lauriel_voice.with_spoken_tail(piece)
+            if spoken != piece:                              # "amazing!" is cut short by the model: say "amazing, you know!" and cut the tail off
+                with_tail = speak_samples(spoken)
+                if with_tail is not None:
+                    samples = lauriel_voice.cut_spoken_tail(with_tail, sample_rate, slowness)
+                if samples is None:
+                    logger.debug(f"TTS: no safe place to cut the spoken tail, speaking the piece as it is: '{piece}'")
+            if samples is None:
+                samples = speak_samples(piece)
+            if samples is None:
+                continue
+            piece_audio = lauriel_voice.trim_silent_end(samples, sample_rate)
+            parts.append(lauriel_voice.add_release(piece_audio, sample_rate, lauriel_voice.RELEASE_MS))
+            if pause_after > 0:
+                parts.append(np.zeros(int(sample_rate * pause_after)))
+    if not parts:
+        return False
+    while len(parts) > 1 and not np.any(parts[-1]):
+        parts.pop()                                              # never end on a pause: the end silence is added once, below
+    data = np.clip(np.concatenate(parts), -32768, 32767).astype("<i2").tobytes()
+    with wave.open(wav_path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(data)
+    polish_lauriel(wav_path, get_setting("LAURIEL_SOFTNESS"), LAURIEL_ALARM_END_SILENCE if mood == "alarm" else LAURIEL_END_SILENCE)
+    return True
+
+
 def _generate_piper_wav(text: str, piper_wav_path: str, style: dict = None,
-                        model_path: str = None, speaker_name: str = None) -> bool:
+                        model_path: str = None, speaker_name: str = None, mood: str = "talk") -> bool:
     """Generate base speech audio with Piper, with the given voice model and speaker (the standard voice by
     default). Returns True on success."""
     if not any(ch.isalnum() for ch in (text or "")):
         logger.debug(f"TTS: nothing to pronounce in {text!r}, skipping")   # "...", "!!!", "-": Piper makes no sound for these
         return False
     try:
+        if model_path == LAURIEL_MODEL_PATH:
+            return _generate_lauriel_wav(text, piper_wav_path, style, mood)
         with _synthesis_lock:
             if model_path is None:
                 voice = _get_piper_voice()
                 syn_config = _build_synthesis_config(style)
             else:
                 voice = _get_piper_voice(model_path)
+                tuned = voice_noise(model_path, speaker_name)     # her own voice: noise tuned by ear for each speaker
+                if tuned:
+                    noise, noise_w = tuned
+                    style = {**(style or voice_style()), "noise": noise, "noise_w": noise_w}
                 syn_config = _build_synthesis_config(style, _speaker_id(voice, speaker_name))
             with wave.open(piper_wav_path, "wb") as wav_file:
                 voice.synthesize_wav(text, wav_file, syn_config=syn_config)
+        # Maria: only her normal speaker gets the Softness filter (0 = off, the default). Lauriel is handled above.
+        if model_path is not None and speaker_name == "normal":
+            soften_highs(piper_wav_path, get_setting("MARIA_SOFTNESS"))
         return True
     except Exception as e:
         logger.error(f"Piper synthesis failed: {e}", exc_info=True)

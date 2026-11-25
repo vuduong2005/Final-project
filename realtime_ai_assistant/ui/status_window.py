@@ -39,15 +39,21 @@ MIC_DEFAULT_LABEL = "Windows default"
 # Voice styles in the Voice section: (value of TTS_VOICE, label)
 VOICE_CHOICES = (("now", "1 Normal"), ("livelier", "2 Livelier"), ("bright", "3 Bright"))
 # Which voice model: (value of TTS_MODEL, label); shown only when her own voice (maria.onnx) is installed
-MODEL_CHOICES = (("amy", "Amy (standard)"), ("maria", "Maria (her own)"))
+MODEL_CHOICES = (("amy", "Amy (standard)"), ("maria", "Maria (her own)"), ("lauriel", "Lauriel (new)"))
+
+
+def _installed_models() -> set:
+    """Which of the trained voices (maria, lauriel) have their model files next to the app."""
+    try:
+        from core import tts  # imported here so this window can run on its own
+        return {name for name, ok in (("maria", tts.maria_available()), ("lauriel", tts.lauriel_available())) if ok}
+    except Exception:
+        return set()
 
 
 def _maria_installed() -> bool:
-    try:
-        from core import tts  # imported here so this window can run on its own
-        return tts.maria_available()
-    except Exception:
-        return False
+    """Is at least one trained voice installed? (then the VOICE choice is shown)"""
+    return bool(_installed_models())
 
 
 CONFIG_OVERRIDES_PATH = os.path.join(
@@ -259,12 +265,28 @@ class StatusWindow:
                      bg="#151515").pack(anchor="w", padx=10, pady=(6, 0))
             model_row = tk.Frame(frame, bg="#151515")
             model_row.pack(fill=tk.X, padx=10, pady=(2, 0))
+            installed = _installed_models()
             for value, text in MODEL_CHOICES:
+                if value != "amy" and value not in installed:
+                    continue                    # a voice whose model files are missing is not offered
                 tk.Radiobutton(
                     model_row, text=text, value=value, variable=self.model_var, command=self._on_model_change,
                     font=("Consolas", 9), fg="#CCCCCC", bg="#151515", activebackground="#151515",
                     activeforeground="#CCCCCC", selectcolor="#0f0f0f", highlightthickness=0, bd=0
                 ).pack(side=tk.LEFT, padx=(0, 10))
+            # Her normal voice only (the scared voice for warnings keeps its own fixed numbers); shown only while
+            # Maria is the chosen voice, because Amy ignores them
+            self.model_row = model_row
+            self.maria_sliders = tk.Frame(frame, bg="#151515")
+            self._add_live_slider(self.maria_sliders, "MARIA_VARIATION", "Variation", lambda v: f"{v:.2f}", label_width=9)
+            self._add_live_slider(self.maria_sliders, "MARIA_RHYTHM", "Rhythm", lambda v: f"{v:.2f}", label_width=9)
+            self._add_live_slider(self.maria_sliders, "MARIA_SOFTNESS", "Softness", lambda v: f"{int(round(v * 100))}%", label_width=9)
+            # Lauriel has her own three sliders (each voice model keeps its own settings)
+            self.lauriel_sliders = tk.Frame(frame, bg="#151515")
+            self._add_live_slider(self.lauriel_sliders, "LAURIEL_VARIATION", "Variation", lambda v: f"{v:.2f}", label_width=9)
+            self._add_live_slider(self.lauriel_sliders, "LAURIEL_RHYTHM", "Rhythm", lambda v: f"{v:.2f}", label_width=9)
+            self._add_live_slider(self.lauriel_sliders, "LAURIEL_SOFTNESS", "Softness", lambda v: f"{int(round(v * 100))}%", label_width=9)
+            self._show_maria_sliders()
 
         tk.Label(frame, text="VOICE STYLE", font=("Consolas", 8, "bold"), fg="#888888",
                  bg="#151515").pack(anchor="w", padx=10, pady=(6, 0))
@@ -460,6 +482,19 @@ class StatusWindow:
         except ValueError as e:
             logger.error(f"Invalid push-to-talk key: {e}")
 
+    def _show_maria_sliders(self):
+        """Show the sliders of the chosen trained voice (Maria's or Lauriel's own set); none for Amy."""
+        if getattr(self, "maria_sliders", None) is None:
+            return
+        chosen = self.model_var.get()
+        if chosen not in _installed_models():
+            chosen = "amy"                       # a saved choice whose files are missing: she speaks with Amy, no sliders
+        for voice, sliders in (("maria", self.maria_sliders), ("lauriel", self.lauriel_sliders)):
+            if chosen == voice:
+                sliders.pack(fill=tk.X, after=self.model_row)
+            else:
+                sliders.pack_forget()
+
     def _on_model_change(self):
         """Amy or Maria's own voice was picked: apply it straight away and let her say a sample."""
         try:
@@ -467,6 +502,7 @@ class StatusWindow:
         except ValueError as e:
             logger.error(f"Invalid voice model: {e}")
             return
+        self._show_maria_sliders()
         self._on_test_voice()
 
     def _on_voice_change(self):
@@ -498,8 +534,12 @@ class StatusWindow:
             self._set_live_status("Test voice failed (see log)", "#FF3B30")
 
     def _on_reset_voice(self):
-        """Put volume, speed and mute back to the defaults from config.py."""
-        for key in ("TTS_VOLUME", "TTS_SPEED"):
+        """Put volume, speed, mute, the voice choice and every voice's Variation / Rhythm / Softness back to the config.py defaults."""
+        for key in ("TTS_VOLUME", "TTS_SPEED", "MARIA_VARIATION", "MARIA_RHYTHM", "MARIA_SOFTNESS",
+                    "LAURIEL_VARIATION", "LAURIEL_RHYTHM", "LAURIEL_SOFTNESS"):
+            if key not in self.live_sliders:      # the two voice sliders exist only when her own voice is installed
+                settings.reset(key)
+                continue
             var, fmt, value_label = self.live_sliders[key]
             value = settings.reset(key)
             var.set(value)
@@ -507,6 +547,7 @@ class StatusWindow:
         self.mute_var.set(settings.reset("TTS_MUTED"))
         self.voice_var.set(settings.reset("TTS_VOICE"))
         self.model_var.set(settings.reset("TTS_MODEL"))
+        self._show_maria_sliders()
         self._set_live_status("Voice settings reset")
 
     # ------------------------------------------------------------------

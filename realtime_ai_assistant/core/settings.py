@@ -25,7 +25,13 @@ SPECS = {
     "TTS_SPEED": {"type": float, "min": 0.5, "max": 2.0},
     "TTS_MUTED": {"type": bool},
     "TTS_VOICE": {"type": str, "choices": ("now", "livelier", "bright")},
-    "TTS_MODEL": {"type": str, "choices": ("amy", "maria")},
+    "TTS_MODEL": {"type": str, "choices": ("amy", "maria", "lauriel")},
+    "MARIA_VARIATION": {"type": float, "min": 0.3, "max": 1.2},   # her normal voice: how much the pitch varies
+    "MARIA_RHYTHM": {"type": float, "min": 0.3, "max": 1.4},      # her normal voice: how much the word timing varies
+    "MARIA_SOFTNESS": {"type": float, "min": 0.0, "max": 1.0},    # her normal voice: turns hiss and harsh s sounds down
+    "LAURIEL_VARIATION": {"type": float, "min": 0.3, "max": 1.2},  # Lauriel's normal speaker: how much the pitch varies
+    "LAURIEL_RHYTHM": {"type": float, "min": 0.3, "max": 1.4},     # Lauriel's normal speaker: how much the word timing varies
+    "LAURIEL_SOFTNESS": {"type": float, "min": 0.0, "max": 1.0},   # Lauriel, every speaker: turns the sharp high sounds down
     # Talking to Maria
     "PUSH_TO_TALK": {"type": bool},
     "PUSH_TO_TALK_KEY": {"type": str, "choices": ("v", "b", "f8", "f9")},

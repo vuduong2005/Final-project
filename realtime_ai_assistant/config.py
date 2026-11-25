@@ -228,10 +228,27 @@ TTS_VOICE = "now"
 
 # Which voice MODEL she speaks with (switchable live in the Status window):
 #   "amy"    the standard Piper voice
-#   "maria"  her own trained voice (maria.onnx + maria.onnx.json in this folder); it has a calm and a
-#            scared speaker, so danger warnings sound frightened and still like her.
-# If maria.onnx is missing she speaks with Amy whatever this says.
+#   "maria"  her own trained voice (maria.onnx + maria.onnx.json in this folder); it has six speakers
+#            (normal, happy, sad, surprised, scared, screaming); for now she uses normal for ordinary lines and
+#            scared for danger warnings, so danger warnings sound frightened and still like her.
+#   "lauriel" a second trained voice (lauriel.onnx + lauriel.onnx.json in this folder); six speakers (normal, happy,
+#            scared, angry, sad, surprised) and blends of them; the mood of each line picks one (core/lauriel_voice.py).
+# If the chosen voice's file is missing she speaks with Amy whatever this says.
 TTS_MODEL = "amy"
+
+# Her own voice only (sliders in the Status window): Piper's randomness for her normal speaker.
+# Variation = how much the pitch moves (flat at low values, livelier at high). Rhythm = how much the word timing varies.
+# Listening tests picked 0.85 and 1.0; very high values can glitch.
+MARIA_VARIATION = 0.85
+MARIA_RHYTHM = 1.0
+# Softness = turns the high sounds (hiss, harsh s and t) of her normal voice down. 0 = off, 1 = strongest (about -14 dB
+# above 5 kHz). Hides some of the roughness the model still has; a bit duller when high.
+MARIA_SOFTNESS = 0.0
+# Lauriel has her own three (each voice model keeps its own settings). Variation and Rhythm are for her normal speaker
+# (also used for the calm "surprised" voice); picked by ear on 2026-11-24 together with Softness 30% and Speed 1.10.
+LAURIEL_VARIATION = 0.35
+LAURIEL_RHYTHM = 0.75
+LAURIEL_SOFTNESS = 0.3
 
 # --- Talking to Maria ---
 # Voice is switched on and off with the Voice button in the chat window (or Ctrl+Alt+V). It always starts OFF
@@ -380,6 +397,12 @@ _ADMIN_OVERRIDABLE_KEYS = {
     "TTS_MUTED": _as_bool,
     "TTS_VOICE": str,
     "TTS_MODEL": str,
+    "MARIA_VARIATION": float,
+    "MARIA_RHYTHM": float,
+    "MARIA_SOFTNESS": float,
+    "LAURIEL_VARIATION": float,
+    "LAURIEL_RHYTHM": float,
+    "LAURIEL_SOFTNESS": float,
     "PUSH_TO_TALK": _as_bool,
     "PUSH_TO_TALK_KEY": str,
     "MIC_DEVICE": str,
