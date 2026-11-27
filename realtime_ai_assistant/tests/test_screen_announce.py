@@ -8,7 +8,9 @@ import os
 import queue
 import sys
 import tempfile
+import types
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("ROBOFLOW_API_KEY", "test-key-not-real")
@@ -40,8 +42,25 @@ def test_a_death_line_is_not_urgent():
     announce, spoken, messages, report = setup()
     announce(result("death", "Oh no, you've got this!"))
     announce(result("advancement", "Nice, Stone Age!"))
-    assert [kw["urgent"] for _, kw in spoken] == [False, False] and spoken[0][1]["mood"] != "alarm"
+    assert [kw["urgent"] for _, kw in spoken] == [False, False]
+    assert all(kw["mood"] in ("auto", "talk") for _, kw in spoken), spoken
     assert open(report, encoding="utf-8").read().count("SCREEN EVENT") == 2
+
+
+def test_other_lines_let_the_voice_pick_the_mood_per_sentence():
+    announce, spoken, _, _ = setup()
+    with mock.patch.dict(sys.modules, {"core.emotion": types.SimpleNamespace(moods_for_parts=None)}):
+        announce(result("death", "Oh no. You've got this!"))
+        announce(result("advancement", "Nice, Stone Age!"))
+        announce(result("heard", "I hear a zombie!"))
+    assert [kw["mood"] for _, kw in spoken] == ["auto", "auto", "alarm"]
+
+
+def test_without_the_mood_voice_code_they_are_spoken_normally():
+    announce, spoken, _, _ = setup()
+    with mock.patch.dict(sys.modules, {"core.emotion": None}):               # importing it fails
+        announce(result("death", "Oh no. You've got this!"))
+    assert spoken[0][1]["mood"] == "talk"
 
 
 def test_a_report_that_cannot_be_written_does_not_stop_the_voice():

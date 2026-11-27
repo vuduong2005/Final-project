@@ -12,12 +12,15 @@ from core.tts import speak_in_thread
 log = logging.getLogger("AssistantLogger")
 
 
-def _mood(text: str) -> str:
+def _line_mood() -> str:
+    """The mood for a line that is not a danger warning: "auto" (the voice gives each sentence the mood
+    its words fit). A copy of the app without that voice code would not know "auto" and her mouth would
+    stay still, so it gets the ordinary "talk"."""
     try:
-        from core.emotion import mood_for       # the mood faces, when this copy of the app has them
+        from core.emotion import moods_for_parts  # noqa: F401  (only asking whether it is there)
     except ImportError:
         return "talk"
-    return mood_for(text)
+    return "auto"
 
 
 def report_entry(result: Dict, now: datetime.datetime) -> str:
@@ -33,7 +36,7 @@ def make_announcer(msg_queue, report_path: str,
     def announce(result: Dict) -> None:
         text = result["response"]
         danger = result["kind"] == "heard"      # a warning goes first and gets the alarmed face
-        speak(text, mood="alarm" if danger else _mood(text), urgent=danger,
+        speak(text, mood="alarm" if danger else _line_mood(), urgent=danger,
               captured_at=result["noticed_at"])
         msg_queue.put(("AI", text))
         try:
