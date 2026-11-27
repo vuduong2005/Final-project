@@ -20,7 +20,8 @@ import re
 # "How did the build go?", "Are you lost?" or "Thanks for asking" must also keep the normal face.
 _PHRASES = {
     "sad": [
-        "oh no", "i'm sorry", "im sorry", "so sorry", "sorry about", "that's sad", "thats sad", "so sad",
+        "oh no", "i'm sorry", "im sorry", "i am sorry", "so sorry", "sorry about",
+        "really sorry", "very sorry", "truly sorry", "sorry to hear", "sorry for your", "sorry,", "sorry!", "sorry.", "that's sad", "thats sad", "so sad",
         "you died", "you lost all", "you lost everything", "you lost your", "we lost", "lost everything",
         "lost all", "too bad", "what a shame", "that's a shame", "poor thing", "i miss you", "i'll miss you",
         "heartbreaking", "rest in peace", ":(",
@@ -47,6 +48,19 @@ _PHRASES = {
     ],
 }
 
+# A "sorry" that is not sadness: telling someone not to be sorry, or a sentence that starts "Sorry, ..." because
+# she did not hear or cannot help. "I'm so sorry, I couldn't ..." stays a real apology.
+_NOT_SAD_SORRY = re.compile(
+    r"\b(?:don't|do not|dont|never|not|no need to|no reason to)\s+(?:(?:have|need) to\s+)?(?:(?:be|feel|say)\s+)?(?:(?:so|that|too)\s+)?sorry"
+    r"|(?:^|(?<=[.!?]))\s*sorry\b(?=\W*(?:pardon\b|what(?=\W*$|\s*\?| was that| did you (?:just )?say)|(?:can|could) you (?:say|repeat)"
+    r"|i (?:did not|didn't|didnt|couldn't|could not) (?:catch|hear|understand)|i (?:can't|cannot|can not) (?:help|hear|understand)))")
+
+# A "seriously?!" with plain praise right after it is happy surprise: "Seriously?! That's amazing!" Praise that runs
+# on ("Amazing, you fell in again") is left as annoyed, and so is a line with another annoyed phrase.
+_HAPPY_SERIOUSLY = re.compile(
+    r"(?<![a-z])(?:seriously|for real)\?!?(?=\s*(?:(?:that's|that is|this is)\s+)?(?:(?:so|really|totally)\s+)?"
+    r"(?:amazing|awesome|incredible|beautiful|so cool|so pretty)\s*(?:[.!]|$))")
+
 # When two faces tie, the one earlier in this list wins (a sad line with "thanks" in it stays sad).
 _PRIORITY = ("sad", "annoyed", "stunned", "blushing", "excited")
 
@@ -67,6 +81,8 @@ def mood_for(text: str) -> str:
     lowered = text.lower().replace("’", "'")          # curly apostrophes from the model count too
     lowered = re.sub(r"oh no(?=[\s,]+(no )?(worries|problem))", "", lowered)   # "oh no worries" is not sad
     lowered = lowered.replace("you lost your way", "")                         # a question about the way, not a loss
+    lowered = _NOT_SAD_SORRY.sub(" ", lowered)                                # "don't be sorry", "sorry, what?" are not sad
+    lowered = _HAPPY_SERIOUSLY.sub(" ", lowered)                              # "seriously?! that's amazing!" is not annoyed
     scores = {face: sum(1 for pattern in patterns if pattern.search(lowered))
               for face, patterns in _PATTERNS.items()}
     best = max(scores.values())

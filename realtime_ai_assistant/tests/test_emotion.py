@@ -14,6 +14,11 @@ from ui import maria_sprite
 EXAMPLES = [
     ("Oh no, you lost all your diamonds...", "sad"),
     ("I'm sorry, that was a rough fall.", "sad"),
+    ("Sorry, I could not save your dog.", "sad"),                 # a bare "sorry" at the start of a sentence
+    ("The village is quiet now, and the sky is grey. Sorry, I miss it.", "sad"),   # "sorry" in a later sentence
+    ("I am sorry.", "sad"),
+    ("Sorry!", "sad"),
+    ("We are really sorry to hear that.", "sad"),
     ("You died again. Too bad, the house was nearly done.", "sad"),
     ("Wait, what? Where did that come from?", "stunned"),
     ("No way, did you just jump over that ravine?", "stunned"),
@@ -56,6 +61,10 @@ STAY_NORMAL = [
     "Thanks for asking!",
     "Have you lost your way?",
     "Oh no, no problem at all!",
+    "Don't be sorry, it happens.",
+    "No need to be sorry, you did great.",
+    "Sorry what, I did not catch that?",           # a mishearing, not sadness
+    "Sorry to bother, but there is a cow.",
     "",
 ]
 
@@ -83,7 +92,30 @@ def test_every_answer_has_a_picture():
     assert set(face for _, face in EXAMPLES) == set(maria_sprite.FACES)   # every face can be reached
 
 
-def test_a_face_mood_keeps_her_normal_voice():
+def test_a_sorry_that_is_not_sadness_keeps_her_normal_face():
+    for text in ("Don't be so sorry, it happens.", "Do not feel sorry, you are fine.", "You don't have to be sorry.", "No need to say sorry.",
+                 "Sorry, I did not catch that.", "Sorry, I can't help with that.", "Sorry, can you say that again?", "Sorry, pardon?"):
+        assert mood_for(text) == "talk", (text, mood_for(text))
+    assert mood_for("Sorry, what was that?") != "sad"
+    assert mood_for("Wait. Sorry, I did not catch that.") == "talk"
+    for text in ("I'm so sorry, what a shame.", "I am so sorry, what happened to your dog?", "Sorry, I could not save your dog.",
+                 "I'm so sorry, I couldn't get there in time.", "I'm so sorry. I can't help you bring it back.",
+                 "So sorry, I did not get to your dog in time.", "I am sorry, I could not understand how much that house meant to you.",
+                 "I'm sorry, I couldn't hear the creeper coming.", "I cannot be sorry enough, I am so sorry."):
+        assert mood_for(text) == "sad", (text, mood_for(text))
+
+
+def test_a_seriously_followed_by_praise_is_excited():
+    for text in ("Oh my gosh, seriously?! That’s amazing!",              # a real line from the logs: she used the angry voice
+                 "Seriously?! That is so cool!", "For real? Awesome!", "Seriously? This is incredible."):
+        assert mood_for(text) == "excited", (text, mood_for(text))
+    for text in ("Seriously?! Amazing, you fell in the lava again.", "Seriously?! You broke my beautiful house!",
+                 "Ugh, seriously?! That's amazing.", "Wow, seriously?"):
+        assert mood_for(text) == "annoyed", (text, mood_for(text))
+
+
+def test_a_face_mood_keeps_the_voice_choice_and_priority():
+    # Which voice and how urgent: the same for every face. (Lauriel then picks a speaker per mood: test_lauriel_voice.)
     import os
     os.environ.setdefault("ROBOFLOW_API_KEY", "test-key-not-real")   # config refuses to load without one
     from core import tts
