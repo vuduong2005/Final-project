@@ -24,7 +24,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core import speech_state
+from core import capture_visibility, speech_state
 from ui import maria_sprite
 from utils.logger import get_logger
 
@@ -137,9 +137,11 @@ class SpeakingOverlay:
             style = self._user32.GetWindowLongW(self.hwnd, _GWL_EXSTYLE)
             style |= _WS_EX_LAYERED | _WS_EX_TRANSPARENT | _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW | _WS_EX_TOPMOST
             self._user32.SetWindowLongW(self.hwnd, _GWL_EXSTYLE, style)
-            if hide_from_capture and not self._user32.SetWindowDisplayAffinity(self.hwnd, _WDA_EXCLUDEFROMCAPTURE):
-                logger.warning("Speaking overlay could not be hidden from screen capture "
-                               "(needs Windows 10 version 2004 or newer); it may appear in screenshots.")
+            # hide_from_capture: keep her out of the pictures sent to the detectors. The player's own
+            # screenshots still show her (core/capture_visibility.py).
+            if hide_from_capture and not capture_visibility.register(self.hwnd):
+                logger.warning("Speaking overlay: could not set how it appears in screen captures "
+                               "(needs Windows 10 version 2004 or newer).")
 
             self._frames = None                     # filled in by a helper thread (takes a second or two)
             threading.Thread(target=self._draw_frames, daemon=True, name="OverlayFrames").start()

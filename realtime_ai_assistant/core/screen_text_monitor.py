@@ -233,9 +233,12 @@ def grab_full_size() -> Optional[Image.Image]:
         if getattr(config, "CAPTURE_ONLY_GAME", True):
             return screenshot._capture_game()
         import mss
-        with mss.mss() as sct:
-            shot = sct.grab(sct.monitors[1])
-            return Image.frombytes("RGB", (shot.width, shot.height), shot.rgb, "raw", "RGB")
+        from core import capture_visibility
+        with capture_visibility.hidden_for_grab() as grab, mss.mss() as sct:
+            screen = sct.monitors[1]
+            shot = sct.grab(screen)
+            return grab.paint_out(Image.frombytes("RGB", (shot.width, shot.height), shot.rgb, "raw", "RGB"),
+                                  screen["left"], screen["top"])
     except Exception:
         log.exception("could not capture the game picture")
         return None

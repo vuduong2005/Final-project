@@ -55,7 +55,7 @@ FACT_NAMES = {
 class ScreenTextWindow:
     def __init__(self, master=None, monitor: Optional[ScreenTextMonitor] = None,
                  grab: Optional[Callable] = None, interval: float = 0.5, hotkey: bool = True,
-                 read_log: Optional[ReadLog] = None, show_in_screenshots: bool = False,
+                 read_log: Optional[ReadLog] = None, show_in_screenshots: bool = True,
                  gui_scale: Optional[int] = DEFAULT_GUI_SCALE):
         self.monitor = monitor if monitor is not None else ScreenTextMonitor()
         self.read_log = read_log            # None = no record (tests); the launcher passes one
@@ -85,9 +85,9 @@ class ScreenTextWindow:
         self.window.attributes("-alpha", 0.93)
         self._build()
         self.window.protocol("WM_DELETE_WINDOW", self.toggle)
-        win_focus.start_hidden(self.window)             # hidden at first, never steals focus
-        if show_in_screenshots:
-            self._allow_screenshots()
+        # hidden at first, never steals focus. The reader is not affected by the screenshot choice: it
+        # takes its picture from the game window itself (PrintWindow).
+        win_focus.start_hidden(self.window, show_in_screenshots)
 
         self._worker = threading.Thread(target=self._read_loop, daemon=True, name="ScreenTextReaderView")
         self._worker.start()
@@ -140,17 +140,6 @@ class ScreenTextWindow:
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x", pady=(12, 2))
         self.facts = tk.Frame(inner, bg=BG)
         self.facts.pack(fill="x")
-
-    def _allow_screenshots(self):
-        """Maria's own windows are hidden from screen capture (so she never sees herself). For
-        this test window, let the player's own screenshots include it. The reader is not
-        affected: it takes its picture from the game window itself (PrintWindow), so this
-        window covering the game never ends up in what is read."""
-        try:
-            import ctypes
-            ctypes.windll.user32.SetWindowDisplayAffinity(win_focus.handle(self.window), 0)
-        except Exception:
-            logger.exception("could not make the reader window visible to screenshots")
 
     def _scale_picked(self, _event=None):
         value = self.scale_box.get()
