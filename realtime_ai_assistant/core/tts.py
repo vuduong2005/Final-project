@@ -19,6 +19,7 @@ from piper.config import SynthesisConfig
 from core.settings import get as get_setting
 from core import speech_state
 from core import lauriel_voice
+from core import emotion
 
 logger = get_logger()
 
@@ -375,32 +376,41 @@ def polish_lauriel(wav_path: str, softness: float, end_silence: float = LAURIEL_
     return _rewrite_wav(wav_path, change)
 
 
-def _generate_lauriel_wav(text: str, wav_path: str, style: dict, mood: str) -> bool:
+def _generate_lauriel_wav(text: str, wav_path: str, style: dict, mood: str, starts: list = None) -> bool:
     """Lauriel: the speaker, pauses and noise of the mood's recipe (core/lauriel_voice.py). The line is cut into pieces,
     each piece is spoken on its own, silence is put between them, then the whole thing is cleaned up (gate, Softness,
-    a short silence at the end). Returns True when a wav was written."""
+    a short silence at the end). Mood "auto" gives every sentence the mood its words fit; any other mood is used for
+    the whole line. `starts`, when given, is filled with (start second, seconds spoken, mood) for each piece.
+    Returns True when a wav was written."""
     import numpy as np
-    recipe = lauriel_voice.recipe_for(mood)
-    pieces = lauriel_voice.split_pieces(text, recipe)
+    if mood == "auto":
+        pieces = lauriel_voice.split_mood_pieces(text, emotion.moods_for_parts)
+    else:
+        pieces = [(piece, pause, mood) for piece, pause in lauriel_voice.split_pieces(text, lauriel_voice.recipe_for(mood))]
     if not pieces:
         return False
     with _synthesis_lock:
         voice = _get_piper_voice(LAURIEL_MODEL_PATH)
         names = getattr(getattr(voice, "config", None), "speaker_id_map", None) or {}
-        name = lauriel_voice.speaker_name_in(names, recipe)
-        noise = recipe.noise or lauriel_noise(name)
-        piece_style = {**(style or voice_style(mood)), "noise": noise[0], "noise_w": noise[1]}
-        # the model's own names only: Maria's id table must never pick a speaker for Lauriel
-        syn_config = _build_synthesis_config(piece_style, names.get(name))
         sample_rate = voice.config.sample_rate
-        slowness = getattr(syn_config, "length_scale", None) or 1.0
+
+        def config_for(piece_mood):
+            recipe = lauriel_voice.recipe_for(piece_mood)
+            name = lauriel_voice.speaker_name_in(names, recipe)
+            noise = recipe.noise or lauriel_noise(name)
+            piece_style = {**(style or voice_style(mood)), "noise": noise[0], "noise_w": noise[1]}
+            # the model's own names only: Maria's id table must never pick a speaker for Lauriel
+            return _build_synthesis_config(piece_style, names.get(name))
 
         def speak_samples(words):
             audio = [c.audio_float_array for c in voice.synthesize(words, syn_config=syn_config)]
             return np.concatenate(audio).astype(np.float64) * 32767.0 if audio else None
 
         parts = []
-        for piece, pause_after in pieces:
+        length = 0                                               # samples put together so far
+        for piece, pause_after, piece_mood in pieces:
+            syn_config = config_for(piece_mood)
+            slowness = getattr(syn_config, "length_scale", None) or 1.0
             samples = None
             spoken = lauriel_voice.with_spoken_tail(piece)
             if spoken != piece:                              # "amazing!" is cut short by the model: say "amazing, you know!" and cut the tail off
@@ -414,9 +424,14 @@ def _generate_lauriel_wav(text: str, wav_path: str, style: dict, mood: str) -> b
             if samples is None:
                 continue
             piece_audio = lauriel_voice.trim_silent_end(samples, sample_rate)
-            parts.append(lauriel_voice.add_release(piece_audio, sample_rate, lauriel_voice.RELEASE_MS))
+            released = lauriel_voice.add_release(piece_audio, sample_rate, lauriel_voice.RELEASE_MS)
+            if starts is not None:
+                starts.append((length / sample_rate, len(released) / sample_rate, piece_mood))
+            parts.append(released)
+            length += len(released)
             if pause_after > 0:
                 parts.append(np.zeros(int(sample_rate * pause_after)))
+                length += len(parts[-1])
     if not parts:
         return False
     while len(parts) > 1 and not np.any(parts[-1]):
@@ -432,15 +447,17 @@ def _generate_lauriel_wav(text: str, wav_path: str, style: dict, mood: str) -> b
 
 
 def _generate_piper_wav(text: str, piper_wav_path: str, style: dict = None,
-                        model_path: str = None, speaker_name: str = None, mood: str = "talk") -> bool:
+                        model_path: str = None, speaker_name: str = None, mood: str = "talk",
+                        starts: list = None) -> bool:
     """Generate base speech audio with Piper, with the given voice model and speaker (the standard voice by
-    default). Returns True on success."""
+    default). Returns True on success. Only Lauriel fills `starts` (see _generate_lauriel_wav)."""
     if not any(ch.isalnum() for ch in (text or "")):
         logger.debug(f"TTS: nothing to pronounce in {text!r}, skipping")   # "...", "!!!", "-": Piper makes no sound for these
         return False
     try:
         if model_path == LAURIEL_MODEL_PATH:
-            return _generate_lauriel_wav(text, piper_wav_path, style, mood)
+            extra = {} if starts is None else {"starts": starts}
+            return _generate_lauriel_wav(text, piper_wav_path, style, mood, **extra)
         with _synthesis_lock:
             if model_path is None:
                 voice = _get_piper_voice()
@@ -522,10 +539,28 @@ def _apply_volume(input_path: str, output_path: str, volume: float, rate: float 
 #         return False
 
 
+def _face_timeline_for(text: str, starts: list, rate: float, seconds: float) -> list:
+    """[(second into the line, mood)] for the on-screen face. Lauriel reports where her pieces start (before the
+    `rate` speed-up). Amy and Maria make a line in one go, so their sentence times are estimated: the line's
+    `seconds` are shared out by the number of words in each sentence."""
+    if starts:
+        pieces = [(start / rate, spoken / rate, mood) for start, spoken, mood in starts]
+    else:
+        # the same sentence groups as Lauriel's, so "Oh no." counts with what follows it for every voice
+        sentences = [original for _, original in lauriel_voice.sentence_groups(text)]
+        words = [max(1, len(sentence.split())) for sentence in sentences]
+        pieces, at = [], 0.0
+        for count, mood in zip(words, emotion.moods_for_parts(sentences)):
+            pieces.append((at, seconds * count / sum(words), mood))
+            at += seconds * count / sum(words)
+    return speech_state.face_timeline(pieces)
+
+
 def speak(text: str, mood: str = "talk", captured_at: float = None):
     """
     (Internal Use by Worker Thread)
-    `mood` ("talk" or "alarm") picks the face Maria shows on screen while this line plays.
+    `mood` picks the face Maria shows on screen (and Lauriel's way of speaking): "alarm" for a danger warning,
+    "auto" for a mood per sentence read from the words, or one mood ("talk", "sad", ...) for the whole line.
     Generates speech using Piper and plays it directly (BLOCKING).
     RVC voice conversion is currently DISABLED — see commented code below
     for how to re-enable Maria's converted voice.
@@ -569,9 +604,11 @@ def speak(text: str, mood: str = "talk", captured_at: float = None):
         logger.debug(f"TTS Worker generating speech for: '{text}'")
 
         # Stage 1: Piper generates speech audio
+        starts = []                                      # where each piece begins (mood "auto" with Lauriel)
+        extra = {"starts": starts} if mood == "auto" else {}
         if cached:
             logger.debug("TTS: playing a cached warning clip")
-        elif not _generate_piper_wav(text, piper_wav_path, style, **_voice_kwargs(mood)):
+        elif not _generate_piper_wav(text, piper_wav_path, style, **_voice_kwargs(mood), **extra):
             return
 
         # --- RVC conversion step — DISABLED, kept for future re-enable ---
@@ -615,7 +652,13 @@ def speak(text: str, mood: str = "talk", captured_at: float = None):
         global _last_alarm_started
         if mood == "alarm":
             _last_alarm_started = time.monotonic()                   # (a recording made now would contain it)
-        speech_state.begin(envelope, mood=mood)
+        if mood == "auto":
+            applied_rate = rate if playback_path == volume_wav_path else 1.0
+            timeline = _face_timeline_for(text, starts, applied_rate, len(envelope) * speech_state.FRAME_SECONDS)
+            logger.debug("TTS faces: " + ", ".join(f"{start:.1f}s {face}" for start, face in timeline))
+            speech_state.begin(envelope, mood=emotion.mood_for(text), timeline=timeline)
+        else:
+            speech_state.begin(envelope, mood=mood)
         _recent_spoken.append((time.monotonic(), text))
         try:
             if not _play(playback_path, mood, since):
@@ -710,7 +753,8 @@ def speak_in_thread(text: str, mood: str = "talk", urgent: bool = False, capture
     """
     (Public Interface)
     Adds the text to the speech queue. Pass mood="alarm" for a danger warning, so the
-    on-screen face looks alarmed while she says it. urgent=True makes it go first and cut off
+    on-screen face looks alarmed while she says it, or mood="auto" to give each sentence the face
+    (and, with Lauriel, the way of speaking) that its words fit. urgent=True makes it go first and cut off
     what she is saying (danger warnings). captured_at is when the picture behind a warning was
     taken, used only to log how fast the warning reached the player.
     """

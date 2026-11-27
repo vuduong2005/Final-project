@@ -89,3 +89,26 @@ def mood_for(text: str) -> str:
     if best == 0:
         return "talk"
     return next(face for face in _PRIORITY if scores[face] == best)
+
+
+def moods_for_parts(parts: list) -> list:
+    """One mood for each part of a line (its sentences, in order). A part with no clear emotion is "talk".
+
+        moods_for_parts(["Oh no, you lost it.", "Let's go back."])        -> ["sad", "talk"]
+        moods_for_parts(["Oh my gosh, seriously?!", "That's amazing!"])   -> ["excited", "excited"]
+    """
+    moods = [mood_for(part) for part in parts]
+    for index in range(len(parts) - 1):
+        if moods[index] == "annoyed" and _is_happy_surprise(parts[index], parts[index + 1]):
+            moods[index] = "excited"
+    return moods
+
+
+def _is_happy_surprise(first: str, second: str) -> bool:
+    """True when `first` only sounds annoyed because of a "seriously?!" that the praise starting `second` turns happy."""
+    pair = (first + " " + second).lower().replace("’", "'")
+    match = _HAPPY_SERIOUSLY.search(pair)
+    if not match or match.start() >= len(first):
+        return False
+    without = pair[:match.start()] + " " + pair[match.end():len(first)]
+    return mood_for(without) not in ("annoyed", "sad")          # another annoyed phrase keeps it annoyed

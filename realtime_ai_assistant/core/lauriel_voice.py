@@ -151,6 +151,45 @@ def split_pieces(text: str, recipe: Recipe) -> List[Tuple[str, float]]:
     return pieces
 
 
+def _word_count(text: str) -> int:
+    return len(re.findall(r"\S*\w\S*", text))                   # a lone "," or "!" is not a word
+
+
+def sentence_groups(text: str) -> List[Tuple[str, str]]:
+    """[(sentence as it will be spoken, the original words it came from)]. Joining short sentences changes the
+    punctuation ("Seriously?! You..." becomes "Seriously, you..."), so a mood has to be read from the originals."""
+    originals = split_sentences(text)
+    spoken = join_short_sentences(originals) if TEXT_FIXES else originals
+    groups: List[Tuple[str, str]] = []
+    index = 0
+    for sentence in spoken:
+        taken: List[str] = []
+        words = 0
+        while index < len(originals) and words < _word_count(sentence):   # joining keeps every word
+            taken.append(originals[index])
+            words += _word_count(originals[index])
+            index += 1
+        groups.append((sentence, " ".join(taken)))
+    return groups
+
+
+def split_mood_pieces(text: str, moods_of) -> List[Tuple[str, float, str]]:
+    """Like split_pieces, but each sentence follows the recipe of its own mood: [(piece, silence after it, mood)].
+    `moods_of` takes the list of original sentences and returns one mood for each (core/emotion.moods_for_parts).
+    Between two sentences the pause is the sentence pause; when their moods differ, the longer of the two."""
+    groups = sentence_groups(text)
+    moods = moods_of([original for _, original in groups])
+    pieces: List[Tuple[str, float, str]] = []
+    for index, ((sentence, _), mood) in enumerate(zip(groups, moods)):
+        recipe = recipe_for(mood)
+        own = [(piece, pause, mood) for piece, pause in split_pieces(sentence, recipe)]
+        if own and index < len(groups) - 1:
+            pause = max(recipe.dot, recipe_for(moods[index + 1]).dot)
+            own[-1] = (own[-1][0], pause, mood)
+        pieces.extend(own)
+    return pieces
+
+
 def trim_silent_end(samples, sample_rate: int):
     """Cut a piece's end where it is really silent (keeping a little after the last sound), never into a word."""
     import numpy as np
