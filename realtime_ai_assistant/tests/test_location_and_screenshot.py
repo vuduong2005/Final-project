@@ -182,6 +182,17 @@ def test_capture_can_be_switched_back_to_the_whole_monitor():
     assert image is not None and image.height == 720
 
 
+def test_an_old_screenshot_is_not_used_as_the_screen_now():
+    from core.screenshot import fresh_screenshot
+    img = Image.new("RGB", (4, 4))
+    assert fresh_screenshot(img, taken_at=100.0, now=102.0) is img                # 2 s old: fine
+    assert fresh_screenshot(img, taken_at=100.0, now=106.0) is None               # 6 s old: the game was closed or minimised
+    assert fresh_screenshot(None, taken_at=100.0, now=101.0) is None              # no picture
+    assert fresh_screenshot(img, taken_at=None, now=101.0) is None                # never captured
+    assert fresh_screenshot(img, taken_at=0, now=101.0) is None
+    assert fresh_screenshot(img, taken_at=time.time()) is img                     # "now" defaults to the real clock
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

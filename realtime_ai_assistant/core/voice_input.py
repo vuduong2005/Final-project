@@ -263,25 +263,44 @@ class Recorder:
 # SPEECH TO TEXT
 # ============================================================================
 
-# What Whisper tends to "hear" in near-silence (it was trained on videos): never treat these as the player's words
-_PHANTOM = {"you", "thank you", "thanks for watching", "bye", "thank you for watching", "the end"}
+# Whisper reads this as "what was said just before", so it spells Minecraft words right ("coal", not "cold";
+# "redstone", not "red stone"). It only helps spelling; it does not make Whisper say these words.
+STT_HINT = ("Minecraft gameplay chat with Maria: creeper, zombie, skeleton, enderman, phantom, spider, cow, pig, "
+            "sheep, redstone, coal, iron, gold, lapis, emerald, diamond, netherite, carrot, golden carrot, potato, "
+            "wheat, bread, apple, pickaxe, sword, axe, shovel, torch, furnace, chest, crafting table, cobblestone, "
+            "planks, oak log, nether, lava, village.")
+STT_BEAM_SIZE = 5                   # Whisper weighs this many guesses per phrase (1 = fastest, worse on unclear speech)
+
+
+_HINT_WORDS = re.findall(r"[a-z]+", STT_HINT.lower().split(":", 1)[1])      # the word list after "Minecraft gameplay chat with Maria:"
+
+
+def _is_hint_echo(text: str) -> bool:
+    """With a hint, Whisper can answer near-silence by reading the hint back: the intro line, or an unbroken run of
+    its words in the hint's own order. That is never the player's words. Real speech is not caught: "creeper creeper
+    creeper" (a shout) or "Maria, diamond sword" are not a run from the hint."""
+    words = re.findall(r"[a-z]+", text.lower())
+    if " ".join(words).startswith("minecraft gameplay chat"):
+        return True
+    n = len(words)
+    return n >= 3 and any(_HINT_WORDS[i:i + n] == words for i in range(len(_HINT_WORDS) - n + 1))
 
 
 def clean_transcript(text: str, seconds: float = 3.0) -> str:
     """Tidy what the speech model returned. `seconds` is how much real sound there was. Empty when it was only
-    noise tags, punctuation, or a phrase the model invents out of near-silence."""
+    noise tags, punctuation, or the word hint read back."""
     text = re.sub(r"[\[\(][^\]\)]{0,40}[\]\)]", " ", text or "")       # [BLANK_AUDIO], (music), [noise]
     text = re.sub(r"\s+", " ", text).strip()
     if not re.search(r"[A-Za-z0-9]", text):
         return ""
-    if seconds < 2.0 and text.lower().strip(" .!") in _PHANTOM:
+    if _is_hint_echo(text):
         return ""
     return text
 
 
 class Transcriber:
     """Turns sound into text with a local Whisper model (faster-whisper). The model loads on first use (a few
-    seconds; the very first time it also downloads, about 150 MB for base.en), so call preload() when voice mode
+    seconds; the very first time it also downloads, about 150 MB for base.en, 480 MB for small), so call preload() when voice mode
     is switched on."""
 
     def __init__(self, model_loader: Optional[Callable[[str], object]] = None):
@@ -317,8 +336,8 @@ class Transcriber:
 
     def transcribe(self, audio: np.ndarray) -> str:
         model = self._ready_model()
-        segments, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                       condition_on_previous_text=False, temperature=0.0)
+        segments, _ = model.transcribe(audio, language="en", beam_size=STT_BEAM_SIZE, vad_filter=True,
+                                       condition_on_previous_text=False, temperature=0.0, initial_prompt=STT_HINT)
         text = " ".join(segment.text.strip() for segment in segments)
         return clean_transcript(text, seconds=voiced_seconds(audio))
 

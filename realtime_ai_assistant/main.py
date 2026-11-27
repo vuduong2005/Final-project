@@ -7,7 +7,7 @@ import os
 import datetime
 from pynput.keyboard import GlobalHotKeys
 
-from core.screenshot import capture_screenshot, game_is_in_front
+from core.screenshot import capture_screenshot, fresh_screenshot, game_is_in_front
 from core.ai_handler import AIHandler
 from core.screen_announce import make_announcer
 from core.tts import speak_in_thread
@@ -80,7 +80,7 @@ def chat_processor_thread(input_queue: queue.Queue, msg_queue: queue.Queue, cont
                 # ✅ Hybrid vision: pass the latest screenshot so Chat Mode can
                 # answer questions about things Roboflow doesn't detect
                 # (e.g. "do you like the house I built?").
-                latest_screenshot = context.get('latest_screenshot')
+                latest_screenshot = fresh_screenshot(context.get('latest_screenshot'), context.get('latest_screenshot_at'))
                 response = ai_handler.generate_chat_response(user_message, image=latest_screenshot)
                 
                 if response:
@@ -183,6 +183,7 @@ def vision_loop(msg_queue: queue.Queue, context: dict, status_window: StatusWind
             
             captured_at = time.time()
             context['latest_screenshot'] = screenshot
+            context['latest_screenshot_at'] = captured_at
             logger.debug(f"📸 Captured screenshot")
             
             # Check if enough time has passed since last analysis

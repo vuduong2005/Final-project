@@ -163,14 +163,26 @@ def test_a_very_long_speech_is_cut_at_the_maximum():
 
 # ---------------------------------------------------------------- the text
 
-def test_the_transcript_is_tidied_and_phantom_phrases_from_silence_are_dropped():
+def test_the_transcript_is_tidied_and_empty_or_tag_only_text_is_dropped():
     assert clean_transcript("  Hey   Maria,  can you see this? ") == "Hey Maria, can you see this?"
     assert clean_transcript("[BLANK_AUDIO]") == "" and clean_transcript("(music) ") == "" and clean_transcript("...") == ""
-    assert clean_transcript("Thank you.", seconds=0.8) == ""                      # Whisper invents this from near-silence
-    assert clean_transcript("you", seconds=1.0) == ""
-    assert clean_transcript("Thank you.", seconds=5.0) == "Thank you."            # a real "thank you" in a long phrase stays
+    assert clean_transcript("Thank you.", seconds=0.8) == "Thank you."            # no ghost-phrase list any more: it is passed on
     assert clean_transcript("Where is the zombie [noise] now?") == "Where is the zombie now?"
     assert clean_transcript("") == "" and clean_transcript(None) == ""
+
+
+def test_a_hint_read_back_from_near_silence_is_dropped_but_real_speech_with_hint_words_stays():
+    assert clean_transcript("creeper, zombie, skeleton, enderman.") == ""         # Whisper reading its own hint back
+    assert clean_transcript("Minecraft gameplay chat: creeper, zombie, skeleton.") == ""
+    assert clean_transcript("Is the creeper near my coal?") == "Is the creeper near my coal?"
+    assert clean_transcript("creeper!") == "creeper!"                             # one real word is fine
+
+
+def test_shouts_and_short_requests_made_of_hint_words_are_never_taken_for_the_hint():
+    for said in ("Creeper, creeper, creeper!", "Lava! Lava! Lava!", "Zombie zombie zombie", "Maria, diamond sword!",
+                 "Maria, iron pickaxe.", "Maria, crafting table", "golden carrot bread", "chat with Maria",
+                 "creeper zombie coal"):
+        assert clean_transcript(said) == said, said                               # not a run of the hint's own order
 
 
 class FakeModel:
@@ -196,7 +208,8 @@ def test_the_transcriber_loads_the_model_once_and_again_when_the_choice_changes(
     t.transcribe(audio)
     assert loaded == ["base.en"]                                                  # loaded once
     kwargs = model.calls[0]
-    assert kwargs["language"] == "en" and kwargs["vad_filter"] is True and kwargs["beam_size"] == 1
+    assert kwargs["language"] == "en" and kwargs["vad_filter"] is True and kwargs["beam_size"] == voice_input.STT_BEAM_SIZE
+    assert all(w in kwargs["initial_prompt"] for w in ("creeper", "coal", "carrot"))   # the Minecraft word hint
     settings.update("STT_MODEL", "tiny.en")
     try:
         t.transcribe(audio)
@@ -906,7 +919,6 @@ def test_the_speech_filter_counts_the_sound_not_the_pauses_around_it():
     audio = np.concatenate(quiet(10) + talk(8) + quiet(80))                       # 0.24 s of sound, 3 s of clip
     assert voice_input.voiced_seconds(audio) < 0.4
     t = Transcriber(lambda name: FakeModel("Thank you."))
-    assert t.transcribe(audio) == ""                                              # Whisper's invention from near-silence
     longer = np.concatenate(talk(80) + quiet(10))                                 # 2.4 s of real sound
     assert t.transcribe(longer) == "Thank you."
 

@@ -100,6 +100,12 @@ VISION_TRIGGER_KEYWORDS = [
     "check out",
     "what does this look like",
     "what am i looking at",
+    "take a look",
+    "have a look",
+    "can you look",
+    "did you see what",
+    "did you see this",
+    "did you see that",
 ]
 
 # How many seconds the player must stay on the same activity (from
@@ -257,7 +263,7 @@ LAURIEL_SOFTNESS = 0.3
 PUSH_TO_TALK = False           # False: the microphone stays open while voice is on. True: it records only while you HOLD the key
 PUSH_TO_TALK_KEY = "v"         # the key to hold: "v", "b", "f8" or "f9"
 MIC_DEVICE = ""                # which microphone: "" = the Windows default one, or the name of one (picked in the Status window)
-STT_MODEL = "base.en"          # speech-to-text model: "tiny.en" (fastest), "base.en", "small.en" (most accurate, slower)
+STT_MODEL = "base.en"          # speech-to-text model: "tiny.en" (fastest), "base.en" (fast), "small" / "small.en" (most accurate, ~3x slower than base)
 VOICE_SILENCE_SECONDS = 1.2    # a pause this long ends your phrase
 VOICE_BEEPS = True             # a short tone when she starts and stops listening
 

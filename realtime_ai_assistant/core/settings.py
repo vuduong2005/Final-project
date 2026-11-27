@@ -36,7 +36,7 @@ SPECS = {
     "PUSH_TO_TALK": {"type": bool},
     "PUSH_TO_TALK_KEY": {"type": str, "choices": ("v", "b", "f8", "f9")},
     "MIC_DEVICE": {"type": str, "choices": None, "max_length": 120},     # "" = the Windows default; else a device name
-    "STT_MODEL": {"type": str, "choices": ("tiny.en", "base.en", "small.en")},
+    "STT_MODEL": {"type": str, "choices": ("tiny.en", "base.en", "small", "small.en")},
     "VOICE_SILENCE_SECONDS": {"type": float, "min": 0.5, "max": 3.0},
     "VOICE_BEEPS": {"type": bool},
     # Maria on screen: her size in pixels, and where her top-left corner sits in screen pixels

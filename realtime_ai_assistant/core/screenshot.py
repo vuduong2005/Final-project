@@ -47,6 +47,17 @@ def matches_game(title: str, exe_name: str) -> bool:
             and os.path.basename(exe_name).lower() in {n.lower() for n in GAME_PROCESS_NAMES})
 
 
+SCREENSHOT_MAX_AGE_SECONDS = 5.0     # a picture older than this (capture stopped: game closed or minimised) is not "now"
+
+
+def fresh_screenshot(image, taken_at, now=None, max_age=SCREENSHOT_MAX_AGE_SECONDS):
+    """The picture, if it was taken in the last few seconds; otherwise None. Chat uses it to look at the screen, and
+    an old picture must not be described as if it were the screen now."""
+    import time
+    now = time.time() if now is None else now
+    return image if image is not None and taken_at and 0 <= now - taken_at <= max_age else None
+
+
 def resize_to_height(image, height=720):
     """Scale an image to `height` px tall, keeping its shape.
 
