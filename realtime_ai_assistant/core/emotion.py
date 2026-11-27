@@ -115,7 +115,7 @@ def moods_for_parts(parts: list) -> list:
 # treasure or gift has to be in that sentence or the one right before or after it, with no complaint among them.
 _SERIOUSLY = re.compile(r"(?<![a-z])(?:seriously|for real)\?!?")
 _GOOD_NEWS = re.compile(
-    r"\b(?:diamonds?|gold(?:en)?|emeralds?|lapis|redstone|iron|coal|netherite|treasure)\b"
+    r"\b(?:diamonds?|gold(?:en)?|emeralds?|lapis|redstone|iron|coal|netherite|treasure|cakes?|cookies?)\b"
     r"|\byou (?:made|built|got|brought|gave|baked|crafted|picked|saved) me\b"
     r"|\byou (?:made|built|got|brought|baked|crafted|picked|saved|did) [^.!?]*\bfor me\b"
     r"|\b(?:cake|flowers?|present|gift) for me\b")

@@ -62,6 +62,15 @@ def test_seriously_about_a_find_or_a_gift_is_excited():
         assert _moods(line)[0] == "excited", (line, _moods(line))
 
 
+def test_her_real_replies_to_a_cake_are_excited():
+    for line in ("Seriously?! A chocolate cake – you’re the best!",
+                 "Seriously?! A chocolate cake? You are the best friend ever!",
+                 "Seriously?! Chocolate cake?! You're the best, I'm already drooling!",
+                 "Seriously?! Chocolate cake? You shouldn't have – but I'm so glad you did!",
+                 "Seriously?! A chocolate cake – that's amazing! You shouldn't have, but… thank you so much!"):
+        assert _moods(line)[0] == "excited", (line, _moods(line))
+
+
 def test_seriously_about_a_complaint_stays_annoyed():
     for line in ("Seriously?! You are going for armor? Let's find more iron first.",   # the iron is two sentences away
                  "Ugh, seriously?! There is iron right there.", "Seriously? Don't touch my diamonds!",
