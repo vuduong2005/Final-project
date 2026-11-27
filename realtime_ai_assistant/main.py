@@ -9,6 +9,7 @@ from pynput.keyboard import GlobalHotKeys
 
 from core.screenshot import capture_screenshot, game_is_in_front
 from core.ai_handler import AIHandler
+from core.screen_announce import make_announcer
 from core.tts import speak_in_thread
 import core.tts
 from core import voice_input
@@ -495,6 +496,9 @@ def main():
         name="ChatProcessorThread"
     )
     chat_thread.start()
+
+    # Deaths, advancements and heard threats: spoken as soon as the screen text is read
+    ai_handler.start_screen_speaker(make_announcer(message_queue, REPORT_TXT_PATH))
     
     logger.info("🎹 Starting hotkey listener...")
     start_hotkey_listener(chat.toggle, status_window.toggle, voice.switch)
@@ -517,6 +521,8 @@ def main():
     finally:
         logger.info("🧹 Cleaning up...")
         app_context['running'] = False
+        if ai_handler.screen_speaker is not None:
+            ai_handler.screen_speaker.stop()
         try:
             voice.cancel()                              # never leave the microphone open on the way out
             ptt_key.stop()
