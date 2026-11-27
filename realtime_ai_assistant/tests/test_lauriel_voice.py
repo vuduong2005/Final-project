@@ -18,6 +18,7 @@ import numpy as np
 
 from core import lauriel_voice as lv
 from core import settings
+from core.emotion import moods_for_parts
 import core.tts as tts
 
 settings._schedule_save = lambda: None
@@ -325,6 +326,100 @@ def test_the_real_model_tail_can_be_cut_at_slow_and_normal_speed():
             assert cuts >= 4, (speed, cuts)
     finally:
         settings.reset("TTS_SPEED")
+
+
+class AwVoice(FakeVoice):
+    """"Aw, ..." comes out as a sound, a 0.1 s pause and more sound; the first sound follows the take's speed.
+    `no_pause` = how many of the first normal-speed takes come out without the pause (-1: every take)."""
+    def __init__(self, no_pause=0):
+        super().__init__()
+        self.no_pause = no_pause
+
+    def synthesize(self, text, syn_config=None):
+        self.calls.append((text, syn_config))
+        tone = lambda seconds: (0.3 * np.sin(2 * np.pi * 200 * np.arange(int(SR * seconds)) / SR)).astype(np.float32)
+        stretch = syn_config.length_scale * settings.get("TTS_SPEED") * tts.voice_style("talk")["speed"]     # 1.0 = normal
+        broken = self.no_pause < 0 or (stretch < 1.1 and self.no_pause > 0)
+        if broken and self.no_pause > 0:
+            self.no_pause -= 1
+        pause = np.zeros(0 if broken else SR // 10, np.float32)
+        chunk = mock.Mock()
+        chunk.audio_float_array = np.concatenate([tone(0.3 * stretch), pause, tone(0.5)])
+        return [chunk]
+
+
+def _speak_aw(text, mood="blushing", voice=None):
+    voice = voice or AwVoice()
+    path = os.path.join(os.environ.get("TEMP", "."), "lauriel_aw_check.wav")
+    try:
+        with mock.patch.object(tts, "_get_piper_voice", lambda model_path=None: voice), mock.patch.object(tts, "_synthesis_fields", FIELDS), \
+                mock.patch.object(lv, "TAIL_WORDS", ""), mock.patch.object(lv, "RELEASE_MS", 0):
+            assert tts._generate_piper_wav(text, path, tts.voice_style(mood), tts.LAURIEL_MODEL_PATH, "normal", mood=mood)
+        with wave.open(path, "rb") as w:
+            return voice, w.getnframes() / w.getframerate()
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+
+
+def test_aww_is_respelled_for_the_voice_only():
+    assert lv.respell_aw("Aww, thanks. Awww! So awww, ok.") == "Aw, thanks. Aw! So aw, ok."
+    assert lv.respell_aw("Awwesome law, paws") == "Awwesome law, paws"
+    pieces = lv.split_mood_pieces("Aww, thank you, that is so sweet!", moods_for_parts)
+    assert pieces[0][2] == "blushing" and pieces[0][0].startswith("Aww,")        # the written line keeps "Aww"
+    voice, _ = _speak_aw("Awww that is a very small pig.", "talk")
+    assert [c[0] for c in voice.calls] == ["Aw that is a very small pig."]       # no comma: respelled, one take
+    assert lv.starts_with_aw("Aw, thank you,") and not lv.starts_with_aw("Aw,") and not lv.starts_with_aw("So, aw, ok")
+
+
+def test_the_pause_after_aw_must_be_where_aw_can_end():
+    tone = np.sin(2 * np.pi * 200 * np.arange(SR) / SR) * 10000
+    gap = np.zeros(SR // 10)
+    found = lv.aw_pause(np.concatenate([tone[: int(SR * 0.3)], gap, tone[: SR // 2]]), SR)
+    assert found and abs(found[0] / SR - 0.3) < 0.02 and abs(found[1] / SR - 0.4) < 0.02
+    assert lv.aw_pause(np.concatenate([tone[: SR // 20], gap, tone]), SR) is None              # too early
+    assert lv.aw_pause(np.concatenate([tone, tone[: SR // 2], gap, tone]), SR) is None         # too late
+    assert lv.aw_pause(np.concatenate([tone[: SR // 2], gap]), SR) is None                     # nothing after it
+    assert lv.aw_pause(np.zeros(SR), SR) is None and lv.aw_pause(np.zeros(0), SR) is None
+
+
+def test_a_slow_aw_is_joined_to_the_rest_at_normal_speed():
+    voice, seconds = _speak_aw("Aww, thank you very much.", "talk")
+    assert [c[0] for c in voice.calls] == ["Aw, thank you very much."] * 2
+    assert abs(voice.calls[0][1].length_scale / voice.calls[1][1].length_scale - lv.AW_SLOWER) < 0.001
+    want = 0.3 * lv.AW_SLOWER + lv.AW_PAUSE_KEEP * 2 + 0.5                       # slow "Aw", the kept pause, the normal rest
+    assert abs(seconds - tts.LAURIEL_END_SILENCE - want) < 0.05, seconds
+
+
+def test_only_the_take_without_a_pause_is_tried_again():
+    voice, seconds = _speak_aw("Aww, thank you very much.", "talk", AwVoice(no_pause=1))
+    assert len(voice.calls) == 3
+    assert abs(seconds - tts.LAURIEL_END_SILENCE - (0.3 * lv.AW_SLOWER + lv.AW_PAUSE_KEEP * 2 + 0.5)) < 0.05, seconds
+
+
+def test_without_a_clear_pause_the_normal_take_is_used():
+    voice, seconds = _speak_aw("Aww, thank you very much.", "talk", AwVoice(no_pause=-1))
+    assert len(voice.calls) == lv.AW_TRIES * 2
+    assert abs(seconds - tts.LAURIEL_END_SILENCE - 0.8) < 0.05, seconds           # 0.3 s + 0.5 s, nothing slowed
+
+
+def test_a_warning_is_not_held_up_for_a_longer_aw():
+    voice, _ = _speak_aw("Aww, a creeper is behind you!", "alarm")
+    assert len(voice.calls) == 1 and voice.calls[0][0].startswith("Aw, a creeper"), voice.calls
+
+
+def test_an_exclamation_keeps_the_spoken_tail_in_the_normal_take():
+    voice = AwVoice()
+    path = os.path.join(os.environ.get("TEMP", "."), "lauriel_aw_tail_check.wav")
+    try:
+        with mock.patch.object(tts, "_get_piper_voice", lambda model_path=None: voice), mock.patch.object(tts, "_synthesis_fields", FIELDS):
+            assert tts._generate_piper_wav("Aww, you built that for me!", path, tts.voice_style("talk"), tts.LAURIEL_MODEL_PATH, "normal", mood="talk")
+        said = [c[0] for c in voice.calls]
+        assert not said[0].endswith(lv.TAIL_WORDS) and said[1].endswith(lv.TAIL_WORDS), said    # slow take plain, normal take with tail
+        assert all(text.startswith("Aw, ") for text in said), said
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def main():

@@ -34,6 +34,17 @@ TAIL_MAX_SECONDS = 1.0           # ...and at most this long
 TAIL_LONG_PAUSE = 0.06           # a pause this long (speed 1.0) is between real words: never cut further back than it
 RELEASE_MS = 150                 # > 0: every piece gets a fade-out this long in place of its last quiet sound (see add_release)
 
+# "Aww": the pronunciation step reads it "aw-wuh", while "Aw" comes out clean. A piece that starts "Aw, ..." also
+# gets its "Aw" from a second, slower take. Picked by ear on 2026-11-27, with the blushing recipe.
+AW_SLOWER = 1.3                  # how much longer the "Aw" is than at normal speed
+AW_TRIES = 3                     # tries to get a clear pause after "Aw" in both takes; then the normal take is used
+AW_PAUSE_EARLIEST = 0.1          # the pause after "Aw" starts between these seconds into a take...
+AW_PAUSE_LATEST = 1.2            # ...anything else is some other pause
+AW_PAUSE_KEEP = 0.04             # seconds of that pause kept on each side of the join
+
+_LONG_AW = re.compile(r"\b([Aa])w{2,}\b")
+_STARTS_WITH_AW = re.compile(r"^\s*[Aa]w,\s+\w")
+
 _SHORT_FORM_AT_END = re.compile(r"\b(?:(?i:e\.g|i\.e|mr|mrs|dr|vs)|Ms)\.$")
 
 
@@ -188,6 +199,49 @@ def split_mood_pieces(text: str, moods_of) -> List[Tuple[str, float, str]]:
             own[-1] = (own[-1][0], pause, mood)
         pieces.extend(own)
     return pieces
+
+
+def respell_aw(piece: str) -> str:
+    """The text to speak: "Aww" and "Awww" become "Aw". Only for the voice; moods are read from the written line."""
+    return _LONG_AW.sub(r"\1w", piece)
+
+
+def starts_with_aw(piece: str) -> bool:
+    """True for a piece that starts "Aw," and goes on with more words: it gets the longer "Aw"."""
+    return bool(_STARTS_WITH_AW.match(piece))
+
+
+def aw_pause(samples, sample_rate: int) -> Optional[Tuple[int, int]]:
+    """(sample where "Aw" stops, sample where the next sound starts): the first pause of a take, measured in 10 ms
+    steps as at least 30 ms quieter than -35 dB of the loudest step, with sound before and after it. None when there is
+    no such pause or it does not start where the end of "Aw" can be."""
+    import numpy as np
+    step = max(1, sample_rate // 100)
+    levels = np.array([np.sqrt(np.mean(samples[i:i + step] ** 2)) for i in range(0, len(samples) - step, step)])
+    if len(levels) == 0 or levels.max() <= 0:
+        return None
+    loud = 20.0 * np.log10(np.maximum(levels, 1e-9) / levels.max()) > -35.0
+    index = int(np.argmax(loud))                                 # the first sound
+    while index < len(loud):
+        if loud[index]:
+            index += 1
+            continue
+        end = index
+        while end < len(loud) and not loud[end]:
+            end += 1
+        if end - index >= 3 and end < len(loud):
+            starts_at = index * step / sample_rate
+            return (index * step, end * step) if AW_PAUSE_EARLIEST < starts_at < AW_PAUSE_LATEST else None
+        index = end
+    return None
+
+
+def join_aw(slow, normal, sample_rate: int, slow_pause: Tuple[int, int], normal_pause: Tuple[int, int]):
+    """The "Aw" of the slow take followed by everything after the pause of the normal take."""
+    import numpy as np
+    keep = int(sample_rate * AW_PAUSE_KEEP)
+    return np.concatenate([slow[: slow_pause[0] + keep],
+                           normal[max(normal_pause[1] - keep, normal_pause[0] + keep):]])
 
 
 def trim_silent_end(samples, sample_rate: int):

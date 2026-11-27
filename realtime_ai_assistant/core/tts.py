@@ -9,6 +9,7 @@ import time
 import queue
 import os
 import uuid
+from dataclasses import replace
 import wave
 import struct
 import winsound
@@ -402,25 +403,47 @@ def _generate_lauriel_wav(text: str, wav_path: str, style: dict, mood: str, star
             # the model's own names only: Maria's id table must never pick a speaker for Lauriel
             return _build_synthesis_config(piece_style, names.get(name))
 
-        def speak_samples(words):
-            audio = [c.audio_float_array for c in voice.synthesize(words, syn_config=syn_config)]
+        def speak_samples(words, config):
+            audio = [c.audio_float_array for c in voice.synthesize(words, syn_config=config)]
             return np.concatenate(audio).astype(np.float64) * 32767.0 if audio else None
+
+        def speak_piece(piece, config):
+            spoken = lauriel_voice.with_spoken_tail(piece)
+            if spoken != piece:                              # "amazing!" is cut short by the model: say "amazing, you know!" and cut the tail off
+                with_tail = speak_samples(spoken, config)
+                if with_tail is not None:
+                    slowness = getattr(config, "length_scale", None) or 1.0
+                    samples = lauriel_voice.cut_spoken_tail(with_tail, sample_rate, slowness)
+                    if samples is not None:
+                        return samples
+                logger.debug(f"TTS: no safe place to cut the spoken tail, speaking the piece as it is: '{piece}'")
+            return speak_samples(piece, config)
+
+        def speak_with_longer_aw(piece, config):
+            """The "Aw" of a slower take joined to the rest of a normal take (see core/lauriel_voice.join_aw)."""
+            slower = replace(config, length_scale=(config.length_scale or 1.0) * lauriel_voice.AW_SLOWER)
+            slow = slow_pause = normal = normal_pause = None
+            for _ in range(lauriel_voice.AW_TRIES):          # the voice varies: only the take without a pause is redone
+                if slow_pause is None:
+                    slow = speak_samples(piece, slower)
+                    slow_pause = None if slow is None else lauriel_voice.aw_pause(slow, sample_rate)
+                if normal_pause is None:
+                    normal = speak_piece(piece, config)
+                    normal_pause = None if normal is None else lauriel_voice.aw_pause(normal, sample_rate)
+                if slow_pause and normal_pause:
+                    return lauriel_voice.join_aw(slow, normal, sample_rate, slow_pause, normal_pause)
+            logger.debug(f"TTS: no clear pause after 'Aw', speaking the piece at normal speed: '{piece}'")
+            return normal
 
         parts = []
         length = 0                                               # samples put together so far
         for piece, pause_after, piece_mood in pieces:
             syn_config = config_for(piece_mood)
-            slowness = getattr(syn_config, "length_scale", None) or 1.0
-            samples = None
-            spoken = lauriel_voice.with_spoken_tail(piece)
-            if spoken != piece:                              # "amazing!" is cut short by the model: say "amazing, you know!" and cut the tail off
-                with_tail = speak_samples(spoken)
-                if with_tail is not None:
-                    samples = lauriel_voice.cut_spoken_tail(with_tail, sample_rate, slowness)
-                if samples is None:
-                    logger.debug(f"TTS: no safe place to cut the spoken tail, speaking the piece as it is: '{piece}'")
-            if samples is None:
-                samples = speak_samples(piece)
+            piece = lauriel_voice.respell_aw(piece)
+            if piece_mood != "alarm" and lauriel_voice.starts_with_aw(piece):     # a warning is never held up
+                samples = speak_with_longer_aw(piece, syn_config)
+            else:
+                samples = speak_piece(piece, syn_config)
             if samples is None:
                 continue
             piece_audio = lauriel_voice.trim_silent_end(samples, sample_rate)
