@@ -51,6 +51,26 @@ def test_seriously_with_praise_after_it_is_happy_in_both_sentences():
     assert moods_for_parts(["Stop that.", "Wow, awesome, amazing!"]) == ["annoyed", "excited"]
 
 
+def _moods(line):
+    return moods_for_parts([original for _, original in lv.sentence_groups(line)])
+
+
+def test_seriously_about_a_find_or_a_gift_is_excited():
+    for line in ("Lapis! Seriously?!", "Oh my gosh, GOLD! Seriously?!", "Seriously?! Double iron and gold?",
+                 "Wait, is that coal? Seriously?!", "Seriously?! You made me a cake?", "Seriously?! A cake for me?",
+                 "Oh my gosh, seriously?! A DIAMOND!"):
+        assert _moods(line)[0] == "excited", (line, _moods(line))
+
+
+def test_seriously_about_a_complaint_stays_annoyed():
+    for line in ("Seriously?! You are going for armor? Let's find more iron first.",   # the iron is two sentences away
+                 "Ugh, seriously?! There is iron right there.", "Seriously? Don't touch my diamonds!",
+                 "Seriously?! Not the lava again.", "Seriously?! That's a crime against cake!",
+                 "Seriously?! Wait for me!", "Seriously?! You're testing my patience!",
+                 "Stop that, seriously?! My gold!", "Seriously?!"):
+        assert _moods(line)[0] == "annoyed", (line, _moods(line))
+
+
 def test_the_groups_follow_the_voice_code_s_joining_and_keep_every_original_word():
     for line in LINES:
         groups = lv.sentence_groups(line)

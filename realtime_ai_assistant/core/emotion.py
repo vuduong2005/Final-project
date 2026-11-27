@@ -103,10 +103,40 @@ def moods_for_parts(parts: list) -> list:
         moods_for_parts(["Oh my gosh, seriously?!", "That's amazing!"])   -> ["excited", "excited"]
     """
     moods = [mood_for(part) for part in parts]
-    for index in range(len(parts) - 1):
-        if moods[index] == "annoyed" and _is_happy_surprise(parts[index], parts[index + 1]):
+    for index in range(len(parts)):
+        if moods[index] != "annoyed":
+            continue
+        if _is_good_news(parts, index) or (index + 1 < len(parts) and _is_happy_surprise(parts[index], parts[index + 1])):
             moods[index] = "excited"
     return moods
+
+
+# A "seriously?!" about a find or a gift is happy: "Lapis! Seriously?!", "Seriously?! You made me a cake?". The
+# treasure or gift has to be in that sentence or the one right before or after it, with no complaint among them.
+_SERIOUSLY = re.compile(r"(?<![a-z])(?:seriously|for real)\?!?")
+_GOOD_NEWS = re.compile(
+    r"\b(?:diamonds?|gold(?:en)?|emeralds?|lapis|redstone|iron|coal|netherite|treasure)\b"
+    r"|\byou (?:made|built|got|brought|gave|baked|crafted|picked|saved) me\b"
+    r"|\byou (?:made|built|got|brought|baked|crafted|picked|saved|did) [^.!?]*\bfor me\b"
+    r"|\b(?:cake|flowers?|present|gift) for me\b")
+_COMPLAINT = re.compile(
+    r"\b(?:ugh|don't|dont|do not|stop|not again|never|lost|lose|wasted|dare|rude|crime|terrible|lava|died)\b")
+
+
+def _is_good_news(parts: list, index: int) -> bool:
+    """True when parts[index] only sounds annoyed because of a "seriously?!" said about a find or a gift."""
+    own = parts[index].lower().replace("’", "'")
+    if mood_for(_SERIOUSLY.sub(" ", own)) in ("annoyed", "sad"):    # another annoyed phrase keeps it annoyed
+        return False
+    sentences = [(number, sentence)
+                 for number in (index - 1, index, index + 1) if 0 <= number < len(parts)
+                 for sentence in re.split(r"(?<=[.!?])\s+", parts[number].lower().replace("’", "'"))]
+    for position, (number, sentence) in enumerate(sentences):
+        if number == index and _SERIOUSLY.search(sentence):
+            nearby = " ".join(s for _, s in sentences[max(0, position - 1):position + 2])
+            if _GOOD_NEWS.search(nearby) and not _COMPLAINT.search(nearby):
+                return True
+    return False
 
 
 def _is_happy_surprise(first: str, second: str) -> bool:
