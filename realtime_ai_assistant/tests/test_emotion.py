@@ -29,10 +29,17 @@ EXAMPLES = [
     ("Ugh, seriously?! You're testing my patience!", "annoyed"),          # a real line from the logs
     ("Aww, thank you, that's so sweet!", "blushing"),
     ("Aww, thanks!", "blushing"),
+    ("Aww, you built that for me!", "blushing"),          # something done for her
+    ("Awww, you made me a little house!", "blushing"),
+    ("Aw, you remembered!", "blushing"),
     ("You’re the best, I’m flattered.", "blushing"),       # curly apostrophes from the model
 ]
 
 STAY_NORMAL = [
+    "Aww, wait for me!",                                    # "aww" is shy only for something done for her
+    "Aww, you left me behind.",
+    "Aww, look at that little pig by the water.",
+    "You built that for me?",
     "There's a cow over there.",
     "Let me know when you want to go mining.",
     "What are you building today?",            # a normal question is not "what?!"

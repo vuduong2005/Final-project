@@ -71,6 +71,11 @@ def _pattern(phrase: str) -> "re.Pattern":
 
 
 _PATTERNS = {face: [_pattern(p) for p in phrases] for face, phrases in _PHRASES.items()}
+# "Aww" about something the player did for her is shy: "Aww, you built that for me!", "Aww, you made me a house!",
+# "Aww, you remembered!". "Aww" about an animal, or "Aww, wait for me!", keeps the normal face.
+_PATTERNS["blushing"].append(re.compile(
+    r"(?<![a-z])aw+(?![a-z])[,!. ]+(?:you (?:built|made|got|brought|picked|saved|crafted|planted|did)\b"
+    r"[^.!?]*\bfor me\b|you (?:built|made|got|gave|brought|picked|saved|crafted) me\b|you remembered\b)"))
 
 
 def mood_for(text: str) -> str:
