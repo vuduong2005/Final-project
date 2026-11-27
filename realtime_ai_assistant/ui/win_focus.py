@@ -14,6 +14,7 @@ import sys
 import tkinter as tk
 from ctypes import wintypes
 
+from core import capture_visibility
 from utils.logger import get_logger
 
 logger = get_logger()
@@ -61,16 +62,17 @@ def _never_activate(window: tk.Misc):
     return hwnd
 
 
-def start_hidden(window: tk.Misc):
+def start_hidden(window: tk.Misc, show_in_screenshots: bool = None):
     """Call once when the window is built: it becomes focus-free and starts out hidden."""
     if not AVAILABLE:
         window.withdraw()
         return
     window.update()                              # Tk has to create the real window before it can be changed
     hwnd = _never_activate(window)
-    # Keep this window out of screenshots too (Maria must never "see" her own chat box or panels)
-    if not _user32.SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE):
-        logger.warning("Could not hide a Maria window from screen capture (needs Windows 10 version 2004 or newer).")
+    # The player's screenshots show it; Maria's own pictures of the game never do (core/capture_visibility.py)
+    if not capture_visibility.register(hwnd, show_in_screenshots):
+        logger.warning("Could not set how a Maria window appears in screen captures "
+                       "(needs Windows 10 version 2004 or newer).")
     _user32.ShowWindow(hwnd, _SW_HIDE)
 
 
@@ -89,6 +91,7 @@ def show(window: tk.Misc):
     hwnd = _never_activate(window)
     _user32.ShowWindow(hwnd, _SW_SHOWNOACTIVATE)
     _user32.SetWindowPos(hwnd, _HWND_TOPMOST, 0, 0, 0, 0, _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE)
+    capture_visibility.reapply(hwnd)                       # showing a window can drop the setting
 
 
 def hide(window: tk.Misc):

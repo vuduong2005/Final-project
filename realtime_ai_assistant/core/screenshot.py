@@ -17,6 +17,7 @@ import mss
 from PIL import Image
 
 from config import CAPTURE_ONLY_GAME, GAME_PROCESS_NAMES, GAME_WINDOW_TITLE
+from core import capture_visibility
 from utils.logger import get_logger
 
 logger = get_logger()
@@ -180,7 +181,7 @@ def _is_cloaked(hwnd) -> bool:
 def _anything_on_top_of(hwnd):
     """The window of another program that is in front of the game over the part of the screen it
     fills (0 when there is none).
-    (Our own chat box and overlay do not count: they are kept out of screen captures.)
+    (Our own chat box and overlay do not count: they are taken out of a screen grab while it is made.)
     Windows lists windows front to back, so everything before the game is in front of it."""
     user32, _, _ = _win_api()
     area = _screen_area_of(hwnd)
@@ -333,9 +334,11 @@ def _capture_game():
                        + (os.path.basename(_program_of(cover)) or "unknown") + ") is over the game - not grabbing the screen")
         if in_front and not cover:
             _log_state("front-only", "🎮 Capturing Minecraft from the screen (only while it is the window in front)")
-            with mss.mss() as sct:
-                shot = sct.grab(_screen_area_of(hwnd))
-                return Image.frombytes("RGB", (shot.width, shot.height), shot.rgb, "raw", "RGB")
+            with capture_visibility.hidden_for_grab() as grab, mss.mss() as sct:
+                area = _screen_area_of(hwnd)
+                shot = sct.grab(area)
+                image = Image.frombytes("RGB", (shot.width, shot.height), shot.rgb, "raw", "RGB")
+                return grab.paint_out(image, area["left"], area["top"])
         _log_state("covered", "🔒 Minecraft is behind or under another window and cannot be read safely - not capturing anything")
         return None
     finally:
@@ -363,9 +366,11 @@ def capture_screenshot(save=False):
             if screenshot_pil is None:
                 return None
         else:
-            with mss.mss() as sct:
-                shot = sct.grab(sct.monitors[1])                      # the primary monitor
-                screenshot_pil = Image.frombytes("RGB", (shot.width, shot.height), shot.rgb, "raw", "RGB")
+            with capture_visibility.hidden_for_grab() as grab, mss.mss() as sct:
+                screen = sct.monitors[1]                              # the primary monitor
+                shot = sct.grab(screen)
+                screenshot_pil = grab.paint_out(Image.frombytes("RGB", (shot.width, shot.height), shot.rgb,
+                                                                "raw", "RGB"), screen["left"], screen["top"])
 
         screenshot_pil = resize_to_height(screenshot_pil)
 
